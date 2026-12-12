@@ -1,7 +1,3 @@
-import datetime
-import random
-
-
 class Command:
     def __init__(self, events_handler=None):
         self.events_handler = events_handler
@@ -25,10 +21,9 @@ class CommandRender(Command):
 
     def run(self, args):
         self.events_handler.app.renderer.set_display(self.events_handler.app.display)
-        # graph
-        if self.events_handler.app.store.current_graph is not None:
-            self.events_handler.app.renderer.set_graph(self.events_handler.app.store.current_graph)
-            self.events_handler.app.renderer.set_selected_area(self.events_handler.app.store.subgraph_area)
+        app = self.events_handler.app
+        app.renderer.set_selected_area(app.store.subgraph_area)
+        app.update_path()
         self.events_handler.app.renderer.set_buttons(self.events_handler.buttons)
         self.events_handler.app.renderer.render()
 
@@ -41,6 +36,7 @@ class CommandGraphCreate(Command):
         super().__init__(events_handler)
 
     def run(self, args):
+        self.events_handler.display_handler.cancel_input()
         self.events_handler.app.store.create_graph(args[0])
         print(f"graph {args[0]} created")
 
@@ -50,6 +46,7 @@ class CommandGraphCreateErdosRenyiModel(Command):
         super().__init__(events_handler)
 
     def run(self, args):
+        self.events_handler.display_handler.cancel_input()
         self.events_handler.app.store.graph_create_erdos_renyi_model(args[0], args[1])
         print(f"graph {self.events_handler.app.store.current_graph.identifier} created")
 
@@ -59,6 +56,7 @@ class CommandGraphChoose(Command):
         super().__init__(events_handler)
 
     def run(self, args):
+        self.events_handler.display_handler.cancel_input()
         self.events_handler.app.store.set_current_graph(args[0])
         print("current graph: " +
               self.events_handler.app.store.current_graph.identifier
@@ -74,6 +72,7 @@ class CommandGraphDelete(Command):
         if graph is None and self.events_handler.app.store.current_graph is not None:
             graph = self.events_handler.app.store.current_graph.identifier
         if graph is not None:
+            self.events_handler.display_handler.cancel_input()
             self.events_handler.app.store.delete_graph(graph)
             print(f"graph {graph} deleted")
         else:
@@ -135,6 +134,7 @@ class CommandGraphImport(Command):
         super().__init__(events_handler)
 
     def run(self, args):
+        self.events_handler.display_handler.cancel_input()
         self.events_handler.app.store.import_graph(args[0])
         print(f"graph {args[0]} imported")
 
@@ -159,8 +159,9 @@ class CommandGraphResetColor(Command):
         if graph is not None:
             for graph_obj in self.events_handler.app.store.graphs:
                 if graph_obj.identifier == graph:
+                    self.events_handler.app.clear_path()
                     graph_obj.reset_graph_color()
-                    print(f"graph {graph} color reseted")
+                    print(f"graph {graph} color reset")
                     break
         else:
             print(f"no graph selected")
@@ -177,6 +178,7 @@ class CommandGraphColorizeSubgraphs(Command):
         if graph is not None:
             for graph_obj in self.events_handler.app.store.graphs:
                 if graph_obj.identifier == graph:
+                    self.events_handler.app.clear_path()
                     self.events_handler.app.graph_calculator.colorize_subgraphs(graph_obj)
                     print(f"graph {graph} subgraphs colorized")
                     break
@@ -205,6 +207,8 @@ class CommandVertexDelete(Command):
         super().__init__(events_handler)
 
     def run(self, args):
+        self.events_handler.display_handler.cancel_input()
+        self.events_handler.app.store.clear_selection()
         self.events_handler.app.store.current_graph.delete_vertex(args[0])
         print(f"vertex {args[0]} deleted")
 
@@ -216,8 +220,8 @@ class CommandVertexPaint(Command):
     def run(self, args):
         identifier = args[0]
         color = None
-        if len(args) > 2:
-            color = (int(args[1]), int(args[2]), int(args[3]))
+        if len(args) > 1:
+            color = self.events_handler.app.store.read_color([int(value) for value in args[1:]])
         self.events_handler.app.store.current_graph.paint_vertex(identifier=identifier, color=color)
         print(f"vertex {identifier} painted")
 
@@ -244,11 +248,7 @@ class CommandVertexRenameAll(Command):
             for graph_obj in self.events_handler.app.store.graphs:
                 if graph_obj.identifier == graph_id:
                     # command body
-                    for vertex in graph_obj.vertexes:
-                        graph_obj.rename_vertex(identifier=vertex.identifier, identifier_new=vertex.identifier + "_")
-                    for vertex in graph_obj.vertexes:
-                        identifier_new = "v" + str(graph_obj.vertexes.index(vertex) + 1)
-                        graph_obj.rename_vertex(identifier=vertex.identifier, identifier_new=identifier_new)
+                    graph_obj.rename_all_vertexes()
                     print("all vertex renamed")
                     break
         else:
@@ -263,7 +263,7 @@ class CommandVertexContent(Command):
         identifier = args[0]
         content = args[1]
         self.events_handler.app.store.current_graph.set_vertex_content(identifier=identifier, content=content)
-        print(f"content for vertex {identifier} seted content {content}")
+        print(f"vertex {identifier} content set to {content}")
 
 
 #############
@@ -274,14 +274,16 @@ class CommandEdgeCreate(Command):
         super().__init__(events_handler)
 
     def run(self, args):
-        print("creating edge", args)
         if len(args) > 2:
             edge_identifier = args[0]
             vertex_identifier_first = args[1]
             vertex_identifier_second = args[2]
-            oriented = True if args[3] == "True" else False
+            if len(args) > 3 and args[3].lower() not in ("true", "false"):
+                raise ValueError("Expected True or False")
+            oriented = len(args) > 3 and args[3].lower() == "true"
         elif len(args) == 2:
-            edge_identifier = "e" + str(datetime.datetime.now()) + "-" + str(random.randint(0, 1000000))
+            graph = self.events_handler.app.store.current_graph
+            edge_identifier = graph.next_identifier("e", graph.edges)
             vertex_identifier_first = args[0]
             vertex_identifier_second = args[1]
             oriented = False
@@ -301,6 +303,8 @@ class CommandEdgeDelete(Command):
         super().__init__(events_handler)
 
     def run(self, args):
+        self.events_handler.display_handler.cancel_input()
+        self.events_handler.app.store.clear_selection()
         self.events_handler.app.store.current_graph.delete_edge(args[0])
         print(f"edge {args[0]} deleted")
 
@@ -312,8 +316,8 @@ class CommandEdgePaint(Command):
     def run(self, args):
         identifier = args[0]
         color = None
-        if len(args) > 2:
-            color = (int(args[1]), int(args[2]), int(args[3]))
+        if len(args) > 1:
+            color = self.events_handler.app.store.read_color([int(value) for value in args[1:]])
         self.events_handler.app.store.current_graph.paint_edge(identifier=identifier, color=color)
         print(f"edge {identifier} painted")
 
@@ -334,7 +338,7 @@ class CommandEdgeSetWeight(Command):
     def run(self, args):
         self.events_handler.app.store.current_graph.set_edge_weight(
             identifier=args[0], weight=args[1])
-        print(f"edge {args[0]} weight {args[1]} seted")
+        print(f"edge {args[0]} weight set to {args[1]}")
 
 
 class CommandEdgeRenameAll(Command):
@@ -349,11 +353,7 @@ class CommandEdgeRenameAll(Command):
             for graph_obj in self.events_handler.app.store.graphs:
                 if graph_obj.identifier == graph_id:
                     # command body
-                    for edge in graph_obj.edges:
-                        graph_obj.rename_edge(identifier=edge.identifier, identifier_new=edge.identifier + "_")
-                    for edge in graph_obj.edges:
-                        identifier_new = "e" + str(graph_obj.edges.index(edge) + 1)
-                        graph_obj.rename_edge(identifier=edge.identifier, identifier_new=identifier_new)
+                    graph_obj.rename_all_edges()
                     print("all edges renamed")
                     break
         else:
@@ -385,8 +385,8 @@ class CommandIncidenceMatrix(Command):
                 if graph_obj.identifier == graph:
                     matrix = self.events_handler.app.graph_calculator.get_incidence_matrix(graph_obj)
                     print("  ", ' '.join([vertex.identifier for vertex in graph_obj.vertexes]))
-                    for row in matrix:
-                        print(graph_obj.edges[matrix.index(row)].identifier, '  '.join(row))
+                    for edge, row in zip(graph_obj.edges, matrix):
+                        print(edge.identifier, '  '.join(row))
                     break
         else:
             print(f"no graph selected")
@@ -476,8 +476,6 @@ class CommandFindMinPath(Command):
 
     def run(self, args):
         if self.events_handler.app.store.current_graph is not None:
-            graph = self.events_handler.app.store.current_graph
-            print(f"finding min path from {args[0]} to {args[1]} in {graph.identifier}...")
-            self.events_handler.app.graph_calculator.find_min_path(graph, vertex_first=args[0], vertex_second=args[1])
+            self.events_handler.app.find_path(args[0], args[1])
         else:
             print("no graph selected")

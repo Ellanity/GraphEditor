@@ -1,7 +1,14 @@
 import math
 from math import sqrt
+from functools import lru_cache
+from pathlib import Path
 from Renderer.ThemeClass import *
 import pygame
+
+
+@lru_cache(maxsize=16)
+def get_font(name, size):
+    return pygame.font.Font(name, size)
 
 
 class GraphRenderer:
@@ -20,9 +27,51 @@ class GraphRenderer:
         self.theme = self.dark_theme
         # ## buttons
         self.buttons = list()
+        self.route = None
+        self.route_text = ""
+        self.route_edges = set()
+        self.route_vertexes = set()
+        self.show_weights = False
+        self.message = ""
+        self.message_until = 0
+
+    def notify(self, text):
+        self.message = text
+        self.message_until = pygame.time.get_ticks() + 3200
+        print(text)
+
+    def set_route(self, route=None, text=""):
+        self.route = route
+        self.route_text = text
+        self.route_edges = set(route.edges) if route else set()
+        self.route_vertexes = set(route.vertexes) if route else set()
+
+    def fit_graph(self):
+        if not self.graph or not self.graph.vertexes:
+            self.camera.position = [0, 0]
+            self.camera.scale = 1
+            return
+        self.graph.calculate_graph_borders()
+        x1, x2, y1, y2 = self.graph.borders
+        width, height = self.display.get_size()
+        left = min(290, width * 0.4)
+        right = max(left + 30, width - 96)
+        top, bottom = 94, max(130, height - 142)
+        self.camera.scale = min(1.5, (right - left) / max(1, x2 - x1),
+                                (bottom - top) / max(1, y2 - y1))
+        self.camera.position = [(left + right) / (2 * self.camera.scale) - (x1 + x2) / 2,
+                                (top + bottom) / (2 * self.camera.scale) - (y1 + y2) / 2]
+
+    def screen_position(self, vertex):
+        return (pygame.Vector2(vertex.position) + self.camera.position) * self.camera.scale
 
     def set_graph(self, graph):
-        self.graph = graph
+        if self.graph is not graph:
+            self.graph = graph
+            self.vertex_show_info = self.edge_show_info = None
+            self.selected_area = {}
+            self.show_weights = bool(graph and len(graph.edges) <= 25)
+            self.fit_graph()
         camera_borders = [0, 0, 0, 0]
         if graph is not None and len(graph.borders) >= 4:
             camera_borders[0] = graph.borders[0] - (self.display.get_width() / self.camera.scale)
@@ -47,7 +96,7 @@ class GraphRenderer:
             self.theme = self.dark_theme
 
         for button in self.buttons:
-            button.set_theme(self.theme)
+            button["button"].set_theme(self.theme)
 
     def get_vertexes_by_area(self, area):
         if self.graph is None:
@@ -81,191 +130,38 @@ class GraphRenderer:
         return None
 
     def get_edges_by_area(self, area):
-        edges_to_return = []
         if self.graph is None:
-            return edges_to_return
-
-        if area["x1"] == area["x2"] and area["y1"] == area["y2"]:
-            return edges_to_return
-
-        min_x = - self.camera.position[0] + (min(area["x1"], area["x2"]) / self.camera.scale)
-        max_x = - self.camera.position[0] + (max(area["x1"], area["x2"]) / self.camera.scale)
-
-        min_y = - self.camera.position[1] + (min(area["y1"], area["y2"]) / self.camera.scale)
-        max_y = - self.camera.position[1] + (max(area["y1"], area["y2"]) / self.camera.scale)
-
-        rectangle = [
-            ((min_x, min_y), (min_x, max_y)),
-            ((min_x, max_y), (max_x, max_y)),
-            ((max_x, max_y), (max_x, min_y)),
-            ((max_x, min_y), (min_x, min_y))
-        ]
-        # https://e-maxx.ru/algo/segments_intersection_checking
-        area = lambda a, b, c: (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-        intersect_1 = lambda a_, b_, c_, d_: max(min(a_, b_), min(c_, d_)) <= min(max(a_, b_), max(c_, d_))
-        intersect = lambda a, b, c, d: (intersect_1(a[0], b[0], c[0], d[0])
-                                        and intersect_1(a[1], b[1], c[1], d[1])
-                                        and area(a, b, c) * area(a, b, d) <= 0
-                                        and area(c, d, a) * area(c, d, b) <= 0)
-
-        for edge in self.graph.edges:
-            vertex_first_position = self.graph.get_vertex_by_identifier(edge.vertex_identifier_first).position
-            vertex_second_position = self.graph.get_vertex_by_identifier(edge.vertex_identifier_second).position
-            intersection_exist = False
-            for side in rectangle:
-                if intersect(vertex_first_position, vertex_second_position, side[0], side[1]):
-                    intersection_exist = True
-                    break
-            if intersection_exist:
-                edges_to_return.append(edge)
-            # checking the case when both edges vertexes are inside the selected area
-            else:
-                Ds_vertex_first = [0, 0, 0, 0]
-                Ds_vertex_second = [0, 0, 0, 0]
-                for side in rectangle:
-                    vertex1 = self.graph.get_vertex_by_identifier(edge.vertex_identifier_first)
-                    vertex2 = self.graph.get_vertex_by_identifier(edge.vertex_identifier_first)
-                    Ds_vertex_first[rectangle.index(side)] = (side[1][0] - side[0][0]) * (vertex1.position[1] - side[0][1]) - \
-                                                             (vertex1.position[0] - side[0][0]) * (side[1][1] - side[0][1])
-                    Ds_vertex_second[rectangle.index(side)] = (side[1][0] - side[0][0]) * (vertex2.position[1] - side[0][1]) - \
-                                                             (vertex2.position[0] - side[0][0]) * (side[1][1] - side[0][1])
-                    # D = (x2 - x1) * (yp - y1) - (xp - x1) * (y2 - y1)
-                    # If D > 0, the point is on the left-hand side.
-                    # If D < 0, the point is on the right-hand side.
-                    # If D = 0, the point is on the line.
-                if (
-                    (
-                        (min(Ds_vertex_first) <= 0 and max(Ds_vertex_first) <= 0)
-                        or
-                        (min(Ds_vertex_first) >= 0 and max(Ds_vertex_first) >= 0)
-                    )
-                    or
-                    (
-                        (min(Ds_vertex_second) <= 0 and max(Ds_vertex_second) <= 0)
-                        or
-                        (min(Ds_vertex_second) >= 0 and max(Ds_vertex_second) >= 0)
-                    )
-                ):
-                    if edge not in edges_to_return:
-                        edges_to_return.append(edge)
-
-        return edges_to_return
+            return []
+        rectangle = pygame.Rect(area["x1"], area["y1"], area["x2"] - area["x1"], area["y2"] - area["y1"])
+        rectangle.normalize()
+        positions = {v.identifier: self.screen_position(v) for v in self.graph.vertexes}
+        return [edge for edge in self.graph.edges if rectangle.clipline(
+            positions[edge.vertex_identifier_first], positions[edge.vertex_identifier_second])]
 
     def get_edge_by_position(self, position):
         if self.graph is None:
             return None
+        point = pygame.Vector2(position)
+        positions = {v.identifier: self.screen_position(v) for v in self.graph.vertexes}
         for edge in self.graph.edges:
-            vertex_first = self.graph.get_vertex_by_identifier(edge.vertex_identifier_first)
-            vertex_second = self.graph.get_vertex_by_identifier(edge.vertex_identifier_second)
-            # ## ## defining the points of the square where the transmitted position can be
-            vertex_first_position_to_draw = [0, 0]
-            vertex_first_position_to_draw[0] = (vertex_first.position[0] + self.camera.position[0]) * self.camera.scale
-            vertex_first_position_to_draw[1] = (vertex_first.position[1] + self.camera.position[1]) * self.camera.scale
-            vertex_second_position_to_draw = [0, 0]
-            vertex_second_position_to_draw[0] = (vertex_second.position[0] + self.camera.position[0]) * self.camera.scale
-            vertex_second_position_to_draw[1] = (vertex_second.position[1] + self.camera.position[1]) * self.camera.scale
-
-            T01 = vertex_first_position_to_draw
-            T02 = vertex_second_position_to_draw
-            T1 = [0, 0]
-            T2 = [0, 0]
-            distance_between_vertexes = sqrt((abs(T01[0] - T02[0]) ** 2) + (abs(T01[1] - T02[1]) ** 2))
-            coefficient_points = self.setting.vertexes_radius / distance_between_vertexes
-            dist_x_between_T12_T0102 = (abs(T01[0] - T02[0])) * coefficient_points
-            dist_y_between_T12_T0102 = (abs(T01[1] - T02[1])) * coefficient_points
-
-            T1[0] = T01[0] - dist_x_between_T12_T0102 if T01[0] > T02[0] else T01[0] + dist_x_between_T12_T0102
-            T1[1] = T01[1] - dist_y_between_T12_T0102 if T01[1] > T02[1] else T01[1] + dist_y_between_T12_T0102
-
-            T2[1] = T02[1] - dist_y_between_T12_T0102 if T01[1] < T02[1] else T02[1] + dist_y_between_T12_T0102
-            T2[0] = T02[0] - dist_x_between_T12_T0102 if T01[0] < T02[0] else T02[0] + dist_x_between_T12_T0102
-
-            T3 = [0, 0]
-            T4 = [0, 0]
-            T5 = [0, 0]
-            T6 = [0, 0]
-
-            distance_between_points = sqrt((abs(T1[0] - T2[0]) ** 2) + (abs(T1[1] - T2[1]) ** 2))
-            dist_x_between_T1_T2 = (abs(T1[0] - T2[0]))
-            dist_y_between_T1_T2 = (abs(T1[1] - T2[1]))
-            coefficient = self.setting.edges_width / distance_between_points
-            dist_x_between_T12_T3456 = dist_y_between_T1_T2 * coefficient
-            dist_y_between_T12_T3456 = dist_x_between_T1_T2 * coefficient
-            T3[0] = T1[0] - dist_x_between_T12_T3456 \
-                if vertex_first_position_to_draw[0] < vertex_second_position_to_draw[0] \
-                else T1[0] + dist_x_between_T12_T3456
-            T3[1] = T1[1] + dist_y_between_T12_T3456 \
-                if vertex_first_position_to_draw[1] < vertex_second_position_to_draw[1] \
-                else T1[1] - dist_y_between_T12_T3456
-
-            T5[0] = T2[0] - dist_x_between_T12_T3456 \
-                if vertex_first_position_to_draw[0] < vertex_second_position_to_draw[0] \
-                else T2[0] + dist_x_between_T12_T3456
-            T5[1] = T2[1] + dist_y_between_T12_T3456 \
-                if vertex_first_position_to_draw[1] < vertex_second_position_to_draw[1] \
-                else T2[1] - dist_y_between_T12_T3456
-
-            # ## ###
-            T4[0] = T1[0] + dist_x_between_T12_T3456 \
-                if vertex_first_position_to_draw[0] < vertex_second_position_to_draw[0] \
-                else T1[0] - dist_x_between_T12_T3456
-            T4[1] = T1[1] - dist_y_between_T12_T3456 \
-                if vertex_first_position_to_draw[1] < vertex_second_position_to_draw[1] \
-                else T1[1] + dist_y_between_T12_T3456
-
-            T6[0] = T2[0] + dist_x_between_T12_T3456 \
-                if vertex_first_position_to_draw[0] < vertex_second_position_to_draw[0] \
-                else T2[0] - dist_x_between_T12_T3456
-            T6[1] = T2[1] - dist_y_between_T12_T3456 \
-                if vertex_first_position_to_draw[1] < vertex_second_position_to_draw[1] \
-                else T2[1] + dist_y_between_T12_T3456
-
-            # ## ### draw lines
-            # pygame.draw.aaline(self.display, (255, 40, 0), T1, T2)  # red
-            # pygame.draw.aaline(self.display, (0, 40, 255), T3, T5)  # blue
-            # pygame.draw.aaline(self.display, (40, 255, 0), T4, T6)  # green
-
-            #         \          T4 .________________. T6          /
-            #  vertex1| T01 .___ T1 !______EDGE______! T2 ___. T02 |vertex2
-            #         /          T3 !________________! T5          \
-
-            # ## ## determining the order of points on the coordinate plane
-            sides_of_the_rectangle = []
-            specified = False
-            if T3[0] > T4[0] > T5[0] > T6[0]:
-                if T4[1] > T3[1] > T6[1] > T5[1]:
-                    sides_of_the_rectangle = [(T5, T3), (T3, T4), (T4, T6), (T6, T5)]
-                else:
-                    sides_of_the_rectangle = [(T6, T4), (T4, T3), (T3, T5), (T5, T6)]
-                specified = True
-
-            if T5[1] > T6[1] > T3[1] > T4[1]:
-                if T3[0] > T4[0] > T5[0] > T6[0]:
-                    sides_of_the_rectangle = [(T6, T4), (T4, T3), (T3, T5), (T5, T6)]
-                else:
-                    sides_of_the_rectangle = [(T5, T3), (T3, T4), (T4, T6), (T6, T5)]
-                specified = True
-
-            if not specified:
-                sides_of_the_rectangle = [(T6, T4), (T4, T3), (T3, T5), (T5, T6)]
-
-            # for side in sides_of_the_rectangle:
-            #     pygame.draw.aaline(self.display, (255, 255, 0), side[0], side[1])  # yellow
-
-            Ds = [0, 0, 0, 0]
-            for side in sides_of_the_rectangle:
-                Ds[sides_of_the_rectangle.index(side)] = (side[1][0] - side[0][0]) * (position[1] - side[0][1]) - \
-                                                         (position[0] - side[0][0]) * (side[1][1] - side[0][1])
-                # D = (x2 - x1) * (yp - y1) - (xp - x1) * (y2 - y1)
-                # If D > 0, the point is on the left-hand side.
-                # If D < 0, the point is on the right-hand side.
-                # If D = 0, the point is on the line.
-            if (min(Ds) <= 0 and max(Ds) <= 0) or (min(Ds) >= 0 and max(Ds) >= 0):
+            first = positions[edge.vertex_identifier_first]
+            second = positions[edge.vertex_identifier_second]
+            if edge.vertex_identifier_first == edge.vertex_identifier_second:
+                radius = self.setting.loop_edge_radius * self.camera.scale
+                distance = abs(point.distance_to(first - (0, radius)) - radius)
+            else:
+                line = second - first
+                if not line.length_squared():
+                    continue
+                fraction = max(0, min(1, (point - first).dot(line) / line.length_squared()))
+                distance = point.distance_to(first + line * fraction)
+            if distance <= 5:
                 return edge
+        return None
 
     def check_buttons_intersection(self, position):
         for button in self.buttons:
-            if button["button"].check_intersection(position):
+            if button["button"].visible and button["button"].check_intersection(position):
                 return button
         return None
 
@@ -285,9 +181,7 @@ class GraphRenderer:
             self.borders = borders
 
         def change_scale(self, percent):
-            self.scale += percent
-            self.scale = 2 if self.scale > 2 else self.scale
-            self.scale = 0.1 if self.scale < 0.1 else self.scale
+            self.scale = min(3, max(0.005, self.scale * (1 + percent)))
 
         def reset_shift(self):
             self.move_shift_start = [0, 0]
@@ -327,7 +221,7 @@ class GraphRenderer:
             self.loop_edge_radius = 25
             self.vertexes_radius = 8
             self.graph_scale = 1
-            self.arrow_size = 8
+            self.arrow_size = 13
             #
             self.info_padding = 5
             self.info_margin_vertical = 3
@@ -361,129 +255,73 @@ class GraphRenderer:
         x1 -= uneven_border_width
         y1 -= uneven_border_width
 
-        for i in range(count_x + 1):
+        for i in range(max(0, int(-x1 / cell_size) - 1),
+                       min(count_x + 1, int((self.display.get_width() - x1) / cell_size) + 1)):
             x = x1 + uneven_border_width + i * cell_size
-            pygame.draw.aalines(self.display, self.theme.GRID_COLOR, True, [(x, y1), (x, y2)])
-
-        for i in range(count_y + 1):
+            pygame.draw.line(self.display, self.theme.GRID_COLOR, (x, y1), (x, y2))
+        for i in range(max(0, int(-y1 / cell_size) - 1),
+                       min(count_y + 1, int((self.display.get_height() - y1) / cell_size) + 1)):
             y = y1 + uneven_border_width + i * cell_size
-            pygame.draw.aalines(self.display, self.theme.GRID_COLOR, True, [(x1, y), (x2, y)])
+            pygame.draw.line(self.display, self.theme.GRID_COLOR, (x1, y), (x2, y))
 
     def render_edges(self):
+        self.edge_show_info = None
         if self.graph is None:
             return
-
-        self.edge_show_info = None
-        for edge in self.graph.edges:
+        positions = {v.identifier: self.screen_position(v) for v in self.graph.vertexes}
+        weights = []
+        # ## Draw the shortest path last so parallel edges cannot hide it.
+        edges = self.graph.edges
+        if self.route_edges:
+            edges = sorted(edges, key=lambda edge: edge.identifier in self.route_edges)
+        for edge in edges:
             if edge.show_info:
                 self.edge_show_info = edge
-            color_to_draw = self.theme.EDGE_COLOR_ACTIVE if edge.active else self.theme.EDGE_COLOR
-            if edge.color is not None:
-                color_to_draw = edge.color
-            # ##
-            vertex_first = self.graph.get_vertex_by_identifier(edge.vertex_identifier_first)
-            vertex_second = self.graph.get_vertex_by_identifier(edge.vertex_identifier_second)
-
-            vertex_first_position_to_draw = [0, 0]
-            vertex_first_position_to_draw[0] = (vertex_first.position[0] + self.camera.position[0]) * self.camera.scale
-            vertex_first_position_to_draw[1] = (vertex_first.position[1] + self.camera.position[1]) * self.camera.scale
-            vertex_second_position_to_draw = [0, 0]
-            vertex_second_position_to_draw[0] = (vertex_second.position[0] + self.camera.position[0]) * self.camera.scale
-            vertex_second_position_to_draw[1] = (vertex_second.position[1] + self.camera.position[1]) * self.camera.scale
-
-            # ## loops
-            loop_radius = self.setting.loop_edge_radius * self.camera.scale
+            selected = edge.identifier in self.route_edges
+            color = edge.color or self.theme.EDGE_COLOR
+            if edge.active:
+                color = self.theme.EDGE_COLOR_ACTIVE
+            if selected:
+                color = self.theme.ROUTE_COLOR
+            first = positions[edge.vertex_identifier_first]
+            second = positions[edge.vertex_identifier_second]
+            line = second - first
             if edge.vertex_identifier_first == edge.vertex_identifier_second:
-                pygame.draw.circle(self.display, color_to_draw,
-                                   (vertex_first_position_to_draw[0],
-                                    vertex_first_position_to_draw[1] - loop_radius),
-                                   loop_radius, self.setting.edges_width)
+                radius = self.setting.loop_edge_radius * self.camera.scale
+                pygame.draw.circle(self.display, color, first - (0, radius), radius, 2)
+                middle = first - (0, radius * 2)
+            elif line.length_squared():
+                middle = first + line / 2
+                if selected or edge.active:
+                    pygame.draw.line(self.display, color, first, second, 4 if selected else 3)
+                else:
+                    pygame.draw.aaline(self.display, color, first, second)
+                if edge.oriented:
+                    direction = line.normalize()
+                    tip = second - direction * self.setting.vertexes_radius
+                    base = tip - direction * self.setting.arrow_size
+                    side = direction.rotate(90) * self.setting.arrow_size / 2
+                    pygame.draw.polygon(self.display, color, (tip, base + side, base - side))
+            else:
                 continue
+            if self.show_weights or selected:
+                weights.append((middle, edge.weight, selected))
 
-            # ## simple edges
-            pygame.draw.aaline(self.display, color_to_draw,
-                               vertex_first_position_to_draw, vertex_second_position_to_draw)
-
-            if edge.oriented:
-                # vertex_second.position
-                T0 = vertex_second_position_to_draw
-                T23 = [0, 0]
-                T1 = [0, 0]
-                T2 = [0, 0]
-                T3 = [0, 0]
-
-                # it's fine
-                distance_between_vertexes = \
-                    sqrt((abs(vertex_first_position_to_draw[0] - vertex_second_position_to_draw[0]) ** 2) +
-                         (abs(vertex_first_position_to_draw[1] - vertex_second_position_to_draw[1]) ** 2))
-
-                # SCVA is scale coefficient vertex arrow [between center and edge of vertex]
-                SCVA = self.setting.vertexes_radius / distance_between_vertexes
-                dist_x_between_T1_T0 = \
-                    (abs(vertex_first_position_to_draw[0] - vertex_second_position_to_draw[0])) * SCVA
-                dist_y_between_T1_T0 = \
-                    (abs(vertex_first_position_to_draw[1] - vertex_second_position_to_draw[1])) * SCVA
-
-                T1[0] = T0[0] - dist_x_between_T1_T0 \
-                    if vertex_first_position_to_draw[0] < vertex_second_position_to_draw[0] \
-                    else T0[0] + dist_x_between_T1_T0
-                T1[1] = T0[1] - dist_y_between_T1_T0 \
-                    if vertex_first_position_to_draw[1] < vertex_second_position_to_draw[1] \
-                    else T0[1] + dist_y_between_T1_T0
-
-                ####### # fine
-                scale_coefficient = self.setting.arrow_size / distance_between_vertexes
-                dist_x_between_T1_T23 = \
-                    (abs(vertex_first_position_to_draw[0] - vertex_second_position_to_draw[0])) * scale_coefficient
-                dist_y_between_T1_T23 = \
-                    (abs(vertex_first_position_to_draw[1] - vertex_second_position_to_draw[1])) * scale_coefficient
-
-                T23[0] = T1[0] - dist_x_between_T1_T23 \
-                    if vertex_first_position_to_draw[0] < vertex_second_position_to_draw[0] \
-                    else T1[0] + dist_x_between_T1_T23
-                T23[1] = T1[1] - dist_y_between_T1_T23 \
-                    if vertex_first_position_to_draw[1] < vertex_second_position_to_draw[1] \
-                    else T1[1] + dist_y_between_T1_T23
-
-                dist_x_between_T23_T2_and_T3 = dist_y_between_T1_T23 / 2
-                dist_y_between_T23_T2_and_T3 = dist_x_between_T1_T23 / 2
-
-                T2[0] = T23[0] - dist_x_between_T23_T2_and_T3 \
-                    if vertex_first_position_to_draw[0] < vertex_second_position_to_draw[0] \
-                    else T23[0] + dist_x_between_T23_T2_and_T3
-                T2[1] = T23[1] + dist_y_between_T23_T2_and_T3 \
-                    if vertex_first_position_to_draw[1] < vertex_second_position_to_draw[1] \
-                    else T23[1] - dist_y_between_T23_T2_and_T3
-
-                T3[0] = T23[0] + dist_x_between_T23_T2_and_T3 \
-                    if vertex_first_position_to_draw[0] < vertex_second_position_to_draw[0] \
-                    else T23[0] - dist_x_between_T23_T2_and_T3
-                T3[1] = T23[1] - dist_y_between_T23_T2_and_T3 \
-                    if vertex_first_position_to_draw[1] < vertex_second_position_to_draw[1] \
-                    else T23[1] + dist_y_between_T23_T2_and_T3
-
-                T2[0] = int(T2[0])
-                T2[1] = int(T2[1])
-                T3[0] = int(T3[0])
-                T3[1] = int(T3[1])
-                pygame.draw.polygon(self.display, color_to_draw, [T1, T2, T3])
-                pygame.draw.aalines(self.display, color_to_draw, True, [T1, T2, T3])
-
-                #       vertex_second
-                #       .T1
-                #      /|\
-                #     / | \
-                #    /  |  \
-                # T2.___.___.T3
-                #       |T23
-                #       |
-                #      vertex_first
+        font = get_font(self.theme.FONT, 16)
+        for center, weight, selected in weights:
+            color = self.theme.ROUTE_COLOR if selected else self.theme.BUTTON_COLOR_TEXT
+            label = font.render(str(weight), True, color)
+            rect = label.get_rect(center=center)
+            pygame.draw.rect(self.display, self.theme.BG_COLOR, rect.inflate(12, 6), border_radius=4)
+            pygame.draw.rect(self.display, color, rect.inflate(12, 6), 1, border_radius=4)
+            self.display.blit(label, rect)
 
     def render_vertexes(self):
         if self.graph is None:
             return
 
         self.vertex_show_info = None
+        center_y = (self.display.get_height() - 48) / 2
         for vertex in self.graph.vertexes:
             # ## color
             if vertex.show_info:
@@ -493,6 +331,8 @@ class GraphRenderer:
             if vertex.color is not None:
                 CIRCLE_COLOR_LOCAL = vertex.color
 
+            if vertex.identifier in self.route_vertexes:
+                CIRCLE_COLOR_LOCAL = self.theme.ROUTE_COLOR
             # ## circle
             vertex_position_to_draw = [0, 0]
             vertex_position_to_draw[0] = (vertex.position[0] + self.camera.position[0]) * self.camera.scale
@@ -503,21 +343,26 @@ class GraphRenderer:
                                self.setting.vertexes_radius)
             pygame.draw.circle(self.display, CIRCLE_COLOR_LOCAL,
                                (vertex_position_to_draw[0], vertex_position_to_draw[1]),
-                               self.setting.vertexes_radius, 1)
+                               self.setting.vertexes_radius, 3 if vertex.identifier in self.route_vertexes or vertex.active else 1)
             # ## identifier
-            font = pygame.font.Font(self.theme.FONT, self.setting.vertexes_radius * 2)
-            vertex_identifier = font.render(vertex.identifier, True, CIRCLE_COLOR_LOCAL)
+            font = get_font(self.theme.FONT, self.setting.vertexes_radius * 2)
+            vertex_identifier = font.render(vertex.identifier, True, CIRCLE_COLOR_LOCAL, self.theme.BG_COLOR)
 
-            vertex_identifier_x = vertex_position_to_draw[0] + self.setting.vertexes_radius
-            vertex_identifier_y = vertex_position_to_draw[1] + self.setting.vertexes_radius
+            x, y = vertex_position_to_draw
+            gap = self.setting.vertexes_radius + 5
+            vertex_identifier_x = x - vertex_identifier.get_width() / 2
+            vertex_identifier_y = y + gap if y >= center_y else y - gap - vertex_identifier.get_height()
+            if abs(y - center_y) < 12:
+                vertex_identifier_x = x + gap
+                vertex_identifier_y = y + gap
             if vertex_identifier_x + vertex_identifier.get_width() > self.display.get_width():
-                vertex_identifier_x -= (self.setting.vertexes_radius * 2 + vertex_identifier.get_width())
-            if vertex_identifier_y + vertex_identifier.get_height() > self.display.get_height():
-                vertex_identifier_y -= (self.setting.vertexes_radius * 2 + vertex_identifier.get_height())
+                vertex_identifier_x = x - gap - vertex_identifier.get_width()
+            if vertex_identifier_y < 0 or vertex_identifier_y + vertex_identifier.get_height() > self.display.get_height():
+                vertex_identifier_y = y - gap - vertex_identifier.get_height() if y > center_y else y + gap
             self.display.blit(vertex_identifier, (vertex_identifier_x, vertex_identifier_y))
 
     def render_selected_area(self):
-        if self.selected_area != {"x1": 0, "y1": 0, "x2": 0, "y2": 0}:
+        if self.selected_area.get("started"):
             width = abs(self.selected_area["x1"] - self.selected_area["x2"])
             height = abs(self.selected_area["y1"] - self.selected_area["y2"])
             position_x = self.selected_area["x1"] if self.selected_area["x1"] < self.selected_area["x2"] else self.selected_area["x2"]
@@ -537,7 +382,7 @@ class GraphRenderer:
             vertex_position_to_draw = [0, 0]
             vertex_position_to_draw[0] = (vertex.position[0] + self.camera.position[0]) * self.camera.scale
             vertex_position_to_draw[1] = (vertex.position[1] + self.camera.position[1]) * self.camera.scale
-            font = pygame.font.Font(self.theme.FONT, int(self.setting.vertexes_radius * 1.5))
+            font = get_font(self.theme.FONT, int(self.setting.vertexes_radius * 1.5))
             texts_to_draw = list()
             vertex_degree = 0
             for edge in self.graph.edges:
@@ -573,7 +418,10 @@ class GraphRenderer:
 
             # ## VERTEX CONTENT AS IMG
             try:
-                img = pygame.image.load(str(vertex.content))
+                image = Path(vertex.content)
+                if image.parts[:1] != ("img",) or image.resolve().parent != Path("img").resolve():
+                    raise ValueError("Local image expected")
+                img = pygame.image.load(str(image))
                 img_width = img.get_width()
                 img_height = img.get_height()
                 img = pygame.transform.scale(img, (max_width_of_text, img_height * (max_width_of_text / img_width)))
@@ -614,7 +462,7 @@ class GraphRenderer:
 
             vertex_first = self.graph.get_vertex_by_identifier(edge.vertex_identifier_first)
             vertex_second = self.graph.get_vertex_by_identifier(edge.vertex_identifier_second)
-            font = pygame.font.Font(self.theme.FONT, int(self.setting.vertexes_radius * 1.5))
+            font = get_font(self.theme.FONT, int(self.setting.vertexes_radius * 1.5))
 
             vertex_first_position_to_draw = [0, 0]
             vertex_first_position_to_draw[0] = (vertex_first.position[0] + self.camera.position[0]) * self.camera.scale
@@ -690,15 +538,14 @@ class GraphRenderer:
     def render_buttons(self):
         self.button_show_info = None
         for button in self.buttons:
+            if not button["button"].visible:
+                continue
             if button["button"].show_info:
                 self.button_show_info = button
-            try:
-                button["button"].render()
-            except Exception as ex:
-                print(ex)
+            button["button"].render()
 
         if self.button_show_info:
-            font = pygame.font.Font(self.theme.FONT, int(self.setting.vertexes_radius * 1.5))
+            font = get_font(self.theme.FONT, int(self.setting.vertexes_radius * 1.5))
             lines = self.button_show_info['button'].info
             if len(lines) <= 0:
                 return
@@ -741,6 +588,28 @@ class GraphRenderer:
                         break
                 self.display.blit(text, (text_x, text_y))
 
+    def render_result(self):
+        width, height = self.display.get_size()
+        if width < 450:
+            return
+        area = pygame.Rect(274, height - 82, width - 292, 66)
+        pygame.draw.rect(self.display, self.theme.BUTTON_COLOR_AREA, area, border_radius=6)
+        color = self.theme.BUTTON_COLOR_TEXT
+        if self.message and pygame.time.get_ticks() < self.message_until:
+            title = self.message
+        elif self.route_text:
+            title = self.route_text
+            color = self.theme.ROUTE_COLOR
+        else:
+            title = "Ctrl + click two vertices, then press P"
+        hint = "P  path    F  fit    W  weights    Esc  clear"
+        for text, size, top, ink in ((title, 18, 10, color), (hint, 15, 39, self.theme.BUTTON_COLOR_TEXT)):
+            font = get_font(self.theme.FONT, size)
+            limit = max(1, (area.width - 24) // font.size("M")[0])
+            if len(text) > limit:
+                text = text[:limit - 3] + "..."
+            self.display.blit(font.render(text, True, ink), (area.x + 12, area.y + top))
+
     def render(self):
         if self.display is None:
             raise Exception("No display in graph renderer")
@@ -749,6 +618,7 @@ class GraphRenderer:
         self.render_edges()
         self.render_vertexes()
         self.render_selected_area()
+        self.render_result()
         self.render_info()
         self.render_buttons()
 

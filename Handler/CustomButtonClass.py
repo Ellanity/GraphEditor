@@ -1,8 +1,7 @@
-import datetime
-import random
 from copy import copy
 
 import pygame
+from Renderer.GraphRendererClass import get_font
 
 
 class CustomButton:
@@ -26,7 +25,10 @@ class CustomButton:
         self.padding = 5
         self.text_size = 16
         #
+        self.visible = True
         self.active = False
+        self.current = False
+        self.panel_width = 0
         self.show_info = False
         self.info = []
 
@@ -67,7 +69,7 @@ class CustomButton:
         self.text_color = theme.BUTTON_COLOR_TEXT
         self.font = theme.FONT
 
-        if self.active:
+        if self.active or self.current:
             self.background_color = theme.AREA_COLOR_ACTIVE
             self.border_color = theme.CIRCLE_COLOR_ACTIVE
             self.text_color = theme.CIRCLE_COLOR_ACTIVE
@@ -75,9 +77,13 @@ class CustomButton:
     def render(self):
         self.set_theme(self.event_handler.app.renderer.theme)
         texts_to_draw = list()
+        font = get_font(self.font, self.text_size)
+        limit = (self.panel_width or 248) // font.size("M")[0] - 2
         for text in self.content:
-            texts_to_draw.append(pygame.font.Font(self.font, self.text_size).render(text['string'],
-                                                                                    True, self.text_color))
+            label = text["string"]
+            if len(label) > limit:
+                label = label[:9] + "..." + label[-(limit - 12):]
+            texts_to_draw.append(font.render(label, True, self.text_color))
         # ## draw bg
         max_width_of_text = 0
         for text in texts_to_draw:
@@ -87,13 +93,16 @@ class CustomButton:
         for text in texts_to_draw:
             sum_height_of_text += text.get_height()
 
-        bg_width = max_width_of_text + self.text_margin_horizontal * 2
+        bg_width = max(self.panel_width, max_width_of_text + self.text_margin_horizontal * 2)
         bg_height = sum_height_of_text + self.text_margin_vertical * 2 * (len(texts_to_draw) + 1)
         self.width = bg_width
+        if not self.panel_width and isinstance(self, ButtonGraphChoose):
+            self.position[0] = self.event_handler.app.display.get_width() - self.width - 8
         self.height = bg_height
         bg_rectangle = (self.position[0], self.position[1], bg_width, bg_height)
-        pygame.draw.rect(self.event_handler.app.display, self.background_color, bg_rectangle)
-        pygame.draw.rect(self.event_handler.app.display, self.border_color, bg_rectangle, 1)
+        pygame.draw.rect(self.event_handler.app.display, self.background_color, bg_rectangle, border_radius=4)
+        if self.active or self.current:
+            pygame.draw.rect(self.event_handler.app.display, self.border_color, bg_rectangle, 1, border_radius=4)
         # ## find location of texts
         for text in texts_to_draw:
             text_x = self.position[0] + self.text_margin_horizontal
@@ -105,33 +114,6 @@ class CustomButton:
                 else:
                     break
             self.event_handler.app.display.blit(text, (text_x, text_y))
-
-    def calculate_height(self):
-        height = 5
-        last_prefix = ""
-        last_but_height_with_same_x = 5
-        for button in self.event_handler.buttons:
-            if button["button"].position[0] == self.position[0]:
-                last_but_height_with_same_x = button["button"].position[1]
-                last_prefix = str(button["type"]).split(" ")[0].lower()
-                break
-
-        for button in self.event_handler.buttons:
-            button_x = button["button"].position[0]
-            if button_x != self.position[0]:
-                continue
-            else:
-                prefix = str(button["type"]).split(" ")[0].lower()
-                if prefix != last_prefix:
-                    height += 10
-                    last_but_height_with_same_x = height
-                if button["button"] is self:
-                    break
-                height = last_but_height_with_same_x + button["button"].height + 5
-                last_but_height_with_same_x = height
-                last_prefix = prefix
-
-        self.position[1] = height
 
     def update_self(self):
         pass
@@ -149,13 +131,13 @@ class ButtonGraphInfo(CustomButton):
 
     def update_self(self):
         if self.event_handler.app.store.current_graph is None:
+            self.set_content([{"string": "No graph selected"}])
             return
-        self.calculate_height()
         content = list()
         content.append({'string': f"Graph: {self.event_handler.app.store.current_graph.identifier}"})
-        content.append({'string': f"Vertexes: {len(self.event_handler.app.store.current_graph.vertexes)}"})
+        content.append({'string': f"Vertices: {len(self.event_handler.app.store.current_graph.vertexes)}"})
         content.append({'string': f"Edges: {len(self.event_handler.app.store.current_graph.edges)}"})
-        content.append({'string': f"scale: {int(self.event_handler.app.renderer.camera.scale * 100)}%"})
+        content.append({'string': f"Scale: {int(self.event_handler.app.renderer.camera.scale * 100)}%"})
         self.set_content(content)
 
 
@@ -165,26 +147,15 @@ class ButtonGraphInfo(CustomButton):
 class ButtonGraphCommands(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
-        self.content = [{'string': f"GRAPH COMMANDS"}]
-        self.show_buttons = True
         self.info = ["> Click to show or hide graph commands"]
 
     def update_self(self):
-        self.calculate_height()
+        self.current = self.event_handler.section == "graph"
+        prefix = "-" if self.current else "+"
+        self.content = [{"string": f"{prefix} GRAPH COMMANDS"}]
 
     def on_click_self(self):
-        for button in self.event_handler.buttons:
-            if button["type"] != "graph info" \
-                    and button["type"] != "graph delete" \
-                    and button["type"] != "graph choose" \
-                    and button["button"] is not self:
-                if str(button["type"]).split(" ")[0].lower() == "graph":
-                    if self.show_buttons:
-                        button["button"].position[0] -= button["button"].width + 5
-                    else:
-                        button["button"].position[0] = 5  # += button["button"].width + 5
-                    button["button"].update()
-        self.show_buttons = not self.show_buttons
+        self.event_handler.section = None if self.current else "graph"
 
 
 class ButtonGraphCreate(CustomButton):
@@ -193,13 +164,10 @@ class ButtonGraphCreate(CustomButton):
         self.content = [{'string': f"graph create"}]
         self.info = ["> An empty graph is created"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
-        new_graph_name = f"Graph_{datetime.datetime.now()}_{random.randint(0, 1000000)}".replace(" ", "_")
-        self.event_handler.app.store.create_graph(identifier=new_graph_name)
-        self.event_handler.app.store.set_current_graph(new_graph_name)
+        store = self.event_handler.app.store
+        store.create_graph(store.current_graph.next_identifier("Graph_", store.graphs)
+                           if store.current_graph else "Graph_1")
 
 
 class ButtonGraphCreateErdosRenyiModel(CustomButton):
@@ -212,15 +180,14 @@ class ButtonGraphCreateErdosRenyiModel(CustomButton):
                      "> p - probability of existence of each of all possible edges"]
 
     def update_self(self):
-        self.calculate_height()
         if self.event_handler.display_handler.typing_erdos_renyi_model_args:
             args = str(self.event_handler.display_handler.typing_erdos_renyi_model_args_text).split(" ")
             if len(args) >= 2:
-                self.content = [{'string': f"graph create erdos-renyi: n={args[0]} p={args[1]}"}]
+                self.content = [{'string': f"random: n={args[0]} p={args[1]}"}]
             elif len(args) == 1:
-                self.content = [{'string': f"graph create erdos-renyi: n={args[0]} p="}]
+                self.content = [{'string': f"random: n={args[0]} p="}]
             else:
-                self.content = [{'string': f"graph create erdos-renyi: n="}]
+                self.content = [{'string': f"random: n="}]
 
         else:
             self.content = [{'string': f"graph create erdos-renyi"}]
@@ -230,8 +197,10 @@ class ButtonGraphCreateErdosRenyiModel(CustomButton):
             self.event_handler.display_handler.typing_erdos_renyi_model_args = True
             self.event_handler.display_handler.typing_erdos_renyi_model_args_text = ""
         else:
-            args = str(self.event_handler.display_handler.typing_erdos_renyi_model_args_text).split(" ")
-            self.event_handler.app.store.graph_create_erdos_renyi_model(args[0], args[1])
+            args = self.event_handler.display_handler.typing_erdos_renyi_model_args_text.split()
+            if len(args) != 2:
+                raise ValueError("Enter n and p, e.g. 10 0.4")
+            self.event_handler.app.store.graph_create_erdos_renyi_model(*args)
             self.event_handler.display_handler.typing_erdos_renyi_model_args = False
 
 
@@ -241,12 +210,12 @@ class ButtonGraphColorizeSubgraphs(CustomButton):
         self.content = [{'string': f"graph colorize subgraphs"}]
         self.info = ["> Colorize subgraphs"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         if self.event_handler.app.store.current_graph is not None:
-            self.event_handler.app.graph_calculator.colorize_subgraphs(self.event_handler.app.store.current_graph)
+            app = self.event_handler.app
+            app.clear_path()
+            count = app.graph_calculator.colorize_subgraphs(app.store.current_graph)
+            app.renderer.notify(f"Components: {count}")
 
 
 class ButtonGraphExportGepp(CustomButton):
@@ -255,11 +224,10 @@ class ButtonGraphExportGepp(CustomButton):
         self.content = [{'string': f"graph export gepp"}]
         self.info = ["> Export graph in gepp file"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
-        self.event_handler.app.store.export_graph_gepp(self.event_handler.app.store.current_graph.identifier)
+        app = self.event_handler.app
+        app.store.export_graph_gepp(app.store.current_graph.identifier)
+        app.renderer.notify(f"Saved graph/{app.store.current_graph.identifier}.gepp")
 
 
 class ButtonGraphExportJson(CustomButton):
@@ -268,11 +236,10 @@ class ButtonGraphExportJson(CustomButton):
         self.content = [{'string': f"graph export json"}]
         self.info = ["> Export graph in json file"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
-        self.event_handler.app.store.export_graph_json(self.event_handler.app.store.current_graph.identifier)
+        app = self.event_handler.app
+        app.store.export_graph_json(app.store.current_graph.identifier)
+        app.renderer.notify(f"Saved graph/{app.store.current_graph.identifier}.json")
 
 
 class ButtonGraphImport(CustomButton):
@@ -282,9 +249,8 @@ class ButtonGraphImport(CustomButton):
         self.info = ["> Import graph from any type of file"]
 
     def update_self(self):
-        self.calculate_height()
         if self.event_handler.display_handler.typing_graph_to_import:
-            self.content = [{'string': f"graph name to import: {self.event_handler.display_handler.typing_graph_to_import_text}"}]
+            self.content = [{'string': f"import: {self.event_handler.display_handler.typing_graph_to_import_text}"}]
         else:
             self.content = [{'string': f"graph import"}]
 
@@ -292,7 +258,9 @@ class ButtonGraphImport(CustomButton):
         if not self.event_handler.display_handler.typing_graph_to_import:
             self.event_handler.display_handler.typing_graph_to_import = True
         else:
-            self.event_handler.app.store.import_graph(self.event_handler.display_handler.typing_graph_to_import_text)
+            app = self.event_handler.app
+            graph = app.store.import_graph(self.event_handler.display_handler.typing_graph_to_import_text)
+            app.renderer.notify(f"Loaded {graph.identifier}")
             self.event_handler.display_handler.typing_graph_to_import = False
             self.event_handler.display_handler.typing_graph_to_import_text = ""
             self.content = [{'string': f"graph import"}]
@@ -301,23 +269,24 @@ class ButtonGraphImport(CustomButton):
 class ButtonGraphFindMinPath(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
-        self.content = [{'string': f"graph find min path"}]
-        self.info = ["> Find min path between first and second vertexes", "> if it exists, lol"]
+        self.content = [{'string': "find shortest path   [P]"}]
+        self.info = ["> Find min path between first and second vertexes", "> Ctrl + click two vertices in order, then press P"]
 
     def update_self(self):
-        self.calculate_height()
         if len(self.event_handler.app.store.current_subgraph_vertexes) == 2 and self.position[0] > 0:
             v1 = self.event_handler.app.store.current_subgraph_vertexes[0].identifier
             v2 = self.event_handler.app.store.current_subgraph_vertexes[1].identifier
-            self.content = [{'string': f"graph find min path {v1} -> {v2}"}]
+            self.content = [{'string': f"path: {v1} -> {v2}   [P]"}]
         else:
-            self.content = [{'string': f"graph find min path"}]
+            self.content = [{'string': "find shortest path   [P]"}]
 
     def on_click_self(self):
         if len(self.event_handler.app.store.current_subgraph_vertexes) == 2:
             v1 = self.event_handler.app.store.current_subgraph_vertexes[0].identifier
             v2 = self.event_handler.app.store.current_subgraph_vertexes[1].identifier
-            self.event_handler.app.graph_calculator.find_min_path(self.event_handler.app.store.current_graph, v1, v2)
+            self.event_handler.app.find_path(v1, v2)
+        else:
+            self.event_handler.app.renderer.notify("Ctrl + click two vertices, then press P")
 
 
 class ButtonGraphMakeCircle(CustomButton):
@@ -328,11 +297,9 @@ class ButtonGraphMakeCircle(CustomButton):
                      "> choosing the maximum radius",
                      "> and the same indentation between the vertices "]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         self.event_handler.app.graph_calculator.graph_make_circle(self.event_handler.app.store.current_graph)
+        self.event_handler.app.renderer.fit_graph()
 
 
 class ButtonGraphMakeComplete(CustomButton):
@@ -340,9 +307,6 @@ class ButtonGraphMakeComplete(CustomButton):
         super().__init__(event_handler)
         self.content = [{'string': f"graph make complete"}]
         self.info = ["> make graph complete..."]
-
-    def update_self(self):
-        self.calculate_height()
 
     def on_click_self(self):
         self.event_handler.app.graph_calculator.graph_make_complete(self.event_handler.app.store.current_graph)
@@ -352,10 +316,9 @@ class ButtonGraphRename(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
         self.content = [{'string': f"graph rename"}]
-        self.info = ["> Don't even try to enter the same names for different graphs"]
+        self.info = ["> Type a unique name and press Enter"]
 
     def update_self(self):
-        self.calculate_height()
         if self.event_handler.display_handler.renaming_graph:
             self.content = [{'string': f"graph renaming: {self.event_handler.display_handler.renaming_graph_text}"}]
         else:
@@ -366,7 +329,8 @@ class ButtonGraphRename(CustomButton):
             self.event_handler.display_handler.renaming_graph = True
             self.event_handler.display_handler.renaming_graph_text = ""
         else:
-            self.event_handler.app.store.current_graph.identifier = self.event_handler.display_handler.renaming_graph_text
+            store = self.event_handler.app.store
+            store.graph_rename(store.current_graph.identifier, self.event_handler.display_handler.renaming_graph_text)
             self.event_handler.display_handler.renaming_graph = False
 
 
@@ -376,18 +340,10 @@ class ButtonGraphRenameAllEdges(CustomButton):
         self.content = [{'string': f"graph rename all edges"}]
         self.info = ["> Makes normal names for edges"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         if self.event_handler.app.store.current_graph is None:
             return
-        graph = self.event_handler.app.store.current_graph
-        for edge in graph.edges:
-            graph.rename_edge(identifier=edge.identifier, identifier_new=edge.identifier + "_")
-        for edge in graph.edges:
-            identifier_new = "e" + str(graph.edges.index(edge) + 1)
-            graph.rename_edge(identifier=edge.identifier, identifier_new=identifier_new)
+        self.event_handler.app.store.current_graph.rename_all_edges()
 
 
 class ButtonGraphRenameAllVertexes(CustomButton):
@@ -396,18 +352,10 @@ class ButtonGraphRenameAllVertexes(CustomButton):
         self.content = [{'string': f"graph rename all vertexes"}]
         self.info = ["> Makes normal names for vertexes"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         if self.event_handler.app.store.current_graph is None:
             return
-        graph = self.event_handler.app.store.current_graph
-        for vertex in graph.vertexes:
-            graph.rename_vertex(identifier=vertex.identifier, identifier_new=vertex.identifier + "_")
-        for vertex in graph.vertexes:
-            identifier_new = "v" + str(graph.vertexes.index(vertex) + 1)
-            graph.rename_vertex(identifier=vertex.identifier, identifier_new=identifier_new)
+        self.event_handler.app.store.current_graph.rename_all_vertexes()
 
 
 class ButtonGraphResetColor(CustomButton):
@@ -416,10 +364,8 @@ class ButtonGraphResetColor(CustomButton):
         self.content = [{'string': f"graph reset color"}]
         self.info = ["> All vertexes and edges become normal color"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
+        self.event_handler.app.clear_path()
         self.event_handler.app.store.current_graph.reset_graph_color()
 
 
@@ -437,30 +383,37 @@ class ButtonGraphChoose(CustomButton):
             if button["button"] is self:
                 break
             if button["type"] == "graph choose":
-                height += button["button"].height + 5
+                height += 33
         self.position[1] = height + self.height_shift
-        self.content = [{'string': f"{self.graph.identifier}"}]
+        self.current = self.graph is self.event_handler.app.store.current_graph
+        self.content = [{"string": self.graph.identifier}]
 
     def on_click_self(self):
-        self.event_handler.app.store.current_graph = self.graph
+        self.event_handler.app.store.set_current_graph(self.graph.identifier)
 
 
 class ButtonGraphDelete(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
         self.content = [{'string': f"graph delete"}]
-        self.info = ["> Please don't touch this button if u didn't export your graph before"]
+        self.info = ["> Remove from memory, not from disk", "> Click twice to confirm"]
+        self.pending = None
+        self.deadline = 0
 
     def update_self(self):
-        if self.event_handler.app.store.current_graph is None:
-            return
-        self.position[1] = self.event_handler.app.display.get_height() - self.height - 5
+        self.position[1] = self.event_handler.app.display.get_height() - 36
+        if self.pending is not self.event_handler.app.store.current_graph or pygame.time.get_ticks() >= self.deadline:
+            self.pending = None
+        self.content = [{"string": "confirm delete" if self.pending else "graph delete"}]
 
     def on_click_self(self):
-        self.event_handler.app.store.delete_graph(self.event_handler.app.store.current_graph.identifier)
-        self.event_handler.app.renderer.graph = None
-        if len(self.event_handler.app.store.graphs) > 0:
-            self.event_handler.app.store.current_graph = self.event_handler.app.store.graphs[0]
+        store = self.event_handler.app.store
+        if self.pending is store.current_graph and pygame.time.get_ticks() < self.deadline:
+            store.delete_graph(store.current_graph.identifier)
+            self.pending = None
+        else:
+            self.pending = store.current_graph
+            self.deadline = pygame.time.get_ticks() + 2500
 
 
 #####################
@@ -469,23 +422,15 @@ class ButtonGraphDelete(CustomButton):
 class ButtonEdgeCommands(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
-        self.content = [{'string': f"EDGE COMMANDS"}]
         self.info = ["> Click to show or hide edge commands"]
-        self.show_buttons = True
 
     def update_self(self):
-        self.calculate_height()
+        self.current = self.event_handler.section == "edge"
+        prefix = "-" if self.current else "+"
+        self.content = [{"string": f"{prefix} EDGE COMMANDS"}]
 
     def on_click_self(self):
-        for button in self.event_handler.buttons:
-            if button["button"] is not self:
-                if str(button["type"]).split(" ")[0].lower() == "edge":
-                    if self.show_buttons:
-                        button["button"].position[0] -= button["button"].width + 5
-                    else:
-                        button["button"].position[0] += button["button"].width + 5
-                    button["button"].update()
-        self.show_buttons = not self.show_buttons
+        self.event_handler.section = None if self.current else "edge"
 
 
 class ButtonEdgeCreate(CustomButton):
@@ -496,49 +441,18 @@ class ButtonEdgeCreate(CustomButton):
                      "> [all vertexes in subgraph]",
                      "> Better use E button on your keyboard"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         if self.event_handler.app.store.current_graph is None:
             return
-        vertexes_identifiers_in_subgraph = [vertex.identifier for vertex in
-                                            self.event_handler.app.store.current_subgraph_vertexes]
-
-        edges_to_delete = []
-        for edge in self.event_handler.app.store.current_graph.edges:
-            if edge.vertex_identifier_first in vertexes_identifiers_in_subgraph \
-                    and edge.vertex_identifier_second in vertexes_identifiers_in_subgraph:
-                edges_to_delete.append(edge)
-        for edge in edges_to_delete:
-            self.event_handler.app.store.current_graph.delete_edge(edge.identifier)
-
-        connected_vertexes = list()
-        for vertex1 in self.event_handler.app.store.current_subgraph_vertexes:
-            for vertex2 in self.event_handler.app.store.current_subgraph_vertexes:
-                if vertex1.identifier != vertex2.identifier \
-                        and vertex1.identifier not in connected_vertexes \
-                        and vertex2.identifier not in connected_vertexes:
-                    edge_identifier = f"e-{vertex1.identifier}-{vertex2.identifier}-{random.randint(0, 1000000)}"
-                    vertex_identifier_first = vertex1.identifier
-                    vertex_identifier_second = vertex2.identifier
-                    oriented = False
-                    self.event_handler.app.store.current_graph.add_edge(
-                        identifier=edge_identifier,
-                        vertex_identifier_first=vertex_identifier_first,
-                        vertex_identifier_second=vertex_identifier_second,
-                        oriented=oriented)
-            connected_vertexes.append(vertex1.identifier)
+        store = self.event_handler.app.store
+        store.current_graph.connect_vertexes(store.current_subgraph_vertexes)
 
 
 class ButtonEdgeChangeOrientationSide(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
-        self.content = [{'string': f"edge change orientation side"}]
+        self.content = [{'string': "reverse direction    [O]"}]
         self.info = ["> Change orientation of all selected edges [O on keyboard]"]
-
-    def update_self(self):
-        self.calculate_height()
 
     def on_click_self(self):
             if self.event_handler.app.store.current_graph is not None:
@@ -553,11 +467,8 @@ class ButtonEdgeChangeOrientationSide(CustomButton):
 class ButtonEdgeChangeStatusOriented(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
-        self.content = [{'string': f"edge change status oriented"}]
+        self.content = [{'string': "toggle direction     [N]"}]
         self.info = ["Change all selected edges orientation state [N on keyboard]"]
-
-    def update_self(self):
-        self.calculate_height()
 
     def on_click_self(self):
             if self.event_handler.app.store.current_graph is not None:
@@ -573,9 +484,6 @@ class ButtonEdgeDelete(CustomButton):
                      "> really, it just delete all selected edges, what i can say more?",
                      "> Use DEL on keyboard", "> Vertexes same"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         if self.event_handler.app.store.current_edge is not None:
             self.event_handler.app.store.current_graph.delete_edge(self.event_handler.app.store.current_edge.identifier)
@@ -587,14 +495,11 @@ class ButtonEdgeRename(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
         self.content = [{'string': f"edge rename"}]
-        self.info = ["> It's going to be difficult, but I believe in you",
-                     "> Life hack, click on the button, then select the desired edge with LCTRL",
-                     "> It seems to work"]
+        self.info = ["> Select one edge, click here, type a name and press Enter"]
 
     def update_self(self):
-        self.calculate_height()
         if self.event_handler.app.store.edge_to_rename:
-            self.content = [{'string': f"edge renaming: {self.event_handler.app.store.edge_to_rename.identifier}"}]
+            self.content = [{'string': f"edge renaming: {self.event_handler.display_handler.renaming_edge_text}"}]
         else:
             self.content = [{'string': f"edge rename"}]
 
@@ -619,9 +524,6 @@ class ButtonEdgeResetColor(CustomButton):
         self.info = ["> edge reset color? hm... what can this button do?",
                      "> resets all selected edges color, if u really dont understand"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         if self.event_handler.app.store.current_graph is not None:
             for edge in self.event_handler.app.store.current_subgraph_edges:
@@ -632,10 +534,9 @@ class ButtonEdgeSetWeight(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
         self.content = [{'string': f"edge set weight"}]
-        self.info = ["> Enter weight (0 or more) and click here again, or press Enter"]
+        self.info = ["> Select an edge, type a non-negative integer and press Enter"]
 
     def update_self(self):
-        self.calculate_height()
         if self.event_handler.display_handler.typing_edge_weight \
                 and len(self.event_handler.app.store.current_subgraph_edges) >= 1:
             self.content = [
@@ -662,23 +563,15 @@ class ButtonEdgeSetWeight(CustomButton):
 class ButtonVertexCommands(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
-        self.content = [{'string': f"VERTEX COMMANDS"}]
         self.info = ["> Click to show or hide vertex commands"]
-        self.show_buttons = True
 
     def update_self(self):
-        self.calculate_height()
+        self.current = self.event_handler.section == "vertex"
+        prefix = "-" if self.current else "+"
+        self.content = [{"string": f"{prefix} VERTEX COMMANDS"}]
 
     def on_click_self(self):
-        for button in self.event_handler.buttons:
-            if button["button"] is not self:
-                if str(button["type"]).split(" ")[0].lower() == "vertex":
-                    if self.show_buttons:
-                        button["button"].position[0] -= button["button"].width + 5
-                    else:
-                        button["button"].position[0] += button["button"].width + 5
-                    button["button"].update()
-        self.show_buttons = not self.show_buttons
+        self.event_handler.section = None if self.current else "vertex"
 
 
 class ButtonVertexCreate(CustomButton):
@@ -688,13 +581,11 @@ class ButtonVertexCreate(CustomButton):
         self.info = ["> Vertex is created in center of window",
                      "> Better use double click [in such way u can choose position!]"]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         if self.event_handler.app.store.current_graph is None:
             return
-        new_vertex_name = f"vertex_{datetime.datetime.now()}-{random.randint(0, 1000000)}".replace(" ", "_")
+        graph = self.event_handler.app.store.current_graph
+        new_vertex_name = graph.next_identifier("v", graph.vertexes)
         content = "content"
         position_on_screen = [0, 0]
         position_on_screen[0] = self.event_handler.app.display.get_width() / 2
@@ -711,9 +602,6 @@ class ButtonVertexDelete(CustomButton):
         self.content = [{'string': f"vertex delete"}]
         self.info = ["> Read [edge delete] button info", "> Use DEL on keyboard."]
 
-    def update_self(self):
-        self.calculate_height()
-
     def on_click_self(self):
         if self.event_handler.app.store.current_vertex is not None:
             self.event_handler.app.store.current_graph.delete_vertex(self.event_handler.app.store.current_vertex.identifier)
@@ -725,10 +613,9 @@ class ButtonVertexContent(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
         self.content = [{'string': f"vertex content"}]
-        self.info = ["> I still believe that u can do it", "> Life hack in [edge rename] button, try it here too"]
+        self.info = ["> Select a vertex, type its content and press Enter"]
 
     def update_self(self):
-        self.calculate_height()
         if self.event_handler.display_handler.typing_vertex_content \
                 and len(self.event_handler.app.store.current_subgraph_vertexes) >= 1:
             self.content = [
@@ -755,7 +642,6 @@ class ButtonVertexFindByContent(CustomButton):
         self.info = ["Its cool, u enter content and it finds vertex, color it and moves camera"]
 
     def update_self(self):
-        self.calculate_height()
         if self.event_handler.display_handler.typing_vertex_content_find:
             self.content = [{'string': f"vertex find by content: {self.event_handler.display_handler.typing_vertex_content_find_text}"}]
         else:
@@ -782,13 +668,11 @@ class ButtonVertexRename(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
         self.content = [{'string': f"vertex rename"}]
-        self.info = ["> Lol, u can... Life hack in [edge rename]",
-                     "> Can try to use LCTRL + I on keyboard, maybe it will be easier"]
+        self.info = ["> Select one vertex, click here, type a name and press Enter"]
 
     def update_self(self):
-        self.calculate_height()
         if self.event_handler.app.store.vertex_to_rename:
-            self.content = [{'string': f"vertex renaming: {self.event_handler.app.store.vertex_to_rename.identifier}"}]
+            self.content = [{'string': f"vertex renaming: {self.event_handler.display_handler.renaming_vertex_text}"}]
         else:
             self.content = [{'string': f"vertex rename"}]
 
@@ -811,9 +695,6 @@ class ButtonVertexResetColor(CustomButton):
         super().__init__(event_handler)
         self.content = [{'string': f"vertex reset color"}]
         self.info = ["> Just resets all selected vertexes color"]
-
-    def update_self(self):
-        self.calculate_height()
 
     def on_click_self(self):
         if self.event_handler.app.store.current_graph is not None:

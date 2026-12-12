@@ -1,22 +1,74 @@
 # GraphEditor
 
+Edit directed and undirected graphs, compare weighted routes and inspect connected components.
+
+Before first start (from the project folder):
+```
+python3 -m pip install -r requirements.txt
+```
+Start:
+```
+python3 main.py
+```
+On Windows use `py -3.11` instead of `python3`. Tested with Python 3.11 and pygame 2.6.1.
+
+## Example: choose a delivery route
+
+Start with `python3 main.py --path Depot Site` or Ctrl + left-click Depot and Site, then press P.
+The direct edge costs 18. Depot -> Hub -> Gate -> Site costs only 9.
+Enter the following in the terminal of the running editor:
+```
+edge set weight access 14
+```
+The route changes to Depot -> West -> Park -> Site, cost 12. You can also left-click the
+edge between Hub and Gate, expand EDGE COMMANDS, click edge set weight, type 14 and press Enter.
+The highlighted path is an overlay: it does not replace your own graph colors.
+
+Save the changed graph under a new name and load it again:
+```
+graph rename routes delivery
+graph export json
+graph delete
+graph import delivery
+find min path Depot Site
+```
+The files are stored in `graph/`. Choose a new name before exporting again. Existing files
+and the bundled examples are not overwritten. JSON is preferred when both formats exist.
+Use an explicit extension to choose a format. Use GEPP only for your own trusted legacy graphs.
+Graph import and creation select the new graph. Quote names or content containing spaces.
+
+## More examples
+
+```
+python3 main.py --graph example
+python3 main.py --graph heart
+python3 main.py --path Depot Site --snapshot route.png
+python3 -m unittest -v test_graph
+```
+The snapshot command saves a new PNG and exits. The tests use an off-screen display.
+Edge weights are non-negative integers. For route finding the arrow points from v1 to v2.
+Connectivity and completeness ignore direction. The incidence matrix is unsigned.
+
 Interaction via the command line
 ```
 ,____________________________,________________,__________________________________,
 |      Command title         |   Arguments    |          Description             |
 |____________________________|________________|__________________________________|
 | # ## common                |                |                                  |
-| render                     |  -             | display current graph 	         |
+| render                     | -              | display current graph            |
+| quit                       | -              | close editor                     |
 |____________________________|________________|__________________________________|
 | # ## graph                 |                | commands for work with graph’s   |
 | graph create               | id             | create graph in store            |
 | graph choose               | id             | set graph as current             |
 | graph delete               | id*            | delete graph from store          |
 | graph rename               | id id_new      | rename graph                     |
-| graph reset color          | id*            | rename graph                     |
-| graph export               | id*            | save graph in file               |
+| graph reset color          | id*            | clear colors and route overlay   |
+| graph export json          | id*            | save graph as JSON               |
+| graph export gepp          | id*            | save graph as GEPP               |
 | graph import               | file_name      | upload graph from file           |
-| graph create erdos renyi   | n, p           | print current graph id           |
+| graph create erdos renyi   | n p            | random graph, e.g. 10 0.25       |
+| graph colorize subgraphs   | id*            | color weakly connected components|
 | graph print in store       | -              | print all graphs ids from store  |
 | graph print current        | -              | print current graph id           |
 |____________________________|________________|__________________________________|
@@ -48,32 +100,41 @@ Interaction via the command line
 | * - optional                                                                   |
 |________________________________________________________________________________|
 ```
-Interaction via window 
+Interaction via window
+Left-click a command header to expand or collapse the group. Right-click and hold
+for details. Click a blank area to clear the selection. The graph delete button
+requires two clicks and only removes the graph from memory.
 ```
 ,________________________________________________________________________________,
 |    Hotkey    |                        What does it do                          |
 |______________|_________________________________________________________________|
-| RMB          | - if pressed in an empty space, moves the camera                |
+| LMB          | - if pressed in an empty space, moves the camera                |
 |              | - if a vertex is clicked, moves the vertex                      |
 |              | - double-clicking on an empty space creates a vertex            |
 |              | - buttons clicks                                                |
 |______________|_________________________________________________________________|
-| LMB          | - if a vertex or edge is clicked, shows info                    |
+| RMB          | - if a vertex or edge is clicked, shows info                    |
 |______________|_________________________________________________________________|
 | Mouse Wheel  | - change camera scale                                           |
 |              | - scrolls through the graphs in the storage                     |
 |______________|_________________________________________________________________|
-| LCTRL + RMB  | - creates subgraph from choosed vertexes                        |
+| Ctrl + LMB   | - add vertices or edges to the current selection                |
 |              | - if you select a vertex of a subgraph and move it, the entire  |
 |              | subgraph will move                                              |
 |______________|_________________________________________________________________|
 | LSHIFT       | - allows you to select a subgraph by selecting an area          |
 |______________|_________________________________________________________________|
-| I + RMB      | - changing vertex id (to stop vertex name input click ENTER)    |
+| I            | - rename the selected vertex; Enter accepts, Esc cancels        |
+|______________|_________________________________________________________________|
+| P            | - shortest path from the first selected vertex to the second    |
+|______________|_________________________________________________________________|
+| F / W        | - fit graph in the window / toggle edge weights                 |
+|______________|_________________________________________________________________|
+| Esc          | - clear selection and path, or cancel input                     |
 |______________|_________________________________________________________________|
 | DEL          | - deleting selected vertexes and edges                          |
 |______________|_________________________________________________________________|
-| E            | - creates edges between selected vertexes                       |
+| E            | - add missing edges without changing existing weights           |
 |______________|_________________________________________________________________|
 | N            | - changes the orientation status of the selected edges          |
 |______________|_________________________________________________________________|
@@ -82,19 +143,6 @@ Interaction via window
 | PrtScreen    | - makes screenshot, save it in png                              |
 |______________|_________________________________________________________________|
 ```
-Before first start:
-```
-python3 setup.py install
-```
-Start:
-```
-python3 main.py
-```
-
-You can export the graph in two types of json and gepp. When exporting as grep, the possibility of backward compatibility of the graph is very low, in subsequent versions of the program the graph may simply not be imported, this type of file is better used for large graphs. 
-As for json, it can be easily changed and imported even in new versions, but it is better to store small graphs in this form.
-
-Do not allow storing graphs with the same identifiers in the same storage.
 
 Copyright © 2022 Paplauski Eldar
 

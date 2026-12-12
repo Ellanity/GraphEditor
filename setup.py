@@ -1,4 +1,4 @@
-from setuptools import setup, find_packages
+from setuptools import setup, find_namespace_packages
 
 setup(
       name='GraphEditor',
@@ -6,6 +6,6 @@ setup(
       description='Tool to work with graphs',
       author='Eldar Paplauski',
       author_email='eldarpoplauski111@gmail.com',
-      packages=find_packages('src', exclude=['GraphEditor']),  # same as name
-      install_requires=['pygame'],  # external packages as dependencies
+      packages=find_namespace_packages(include=['Calculator', 'Handler', 'Renderer', 'Store']),
+      install_requires=['pygame>=2.6.1,<3'],
 )

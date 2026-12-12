@@ -1,0 +1,111 @@
+{
+    "identifier": "routes",
+    "vertexes": [
+        {
+            "identifier": "Depot",
+            "content": "Start of delivery",
+            "position": [
+                0,
+                210
+            ]
+        },
+        {
+            "identifier": "Hub",
+            "content": "Transfer point",
+            "position": [
+                205,
+                0
+            ]
+        },
+        {
+            "identifier": "Gate",
+            "content": "One-way entrance",
+            "position": [
+                392,
+                92
+            ]
+        },
+        {
+            "identifier": "Site",
+            "content": "Delivery address",
+            "position": [
+                590,
+                210
+            ]
+        },
+        {
+            "identifier": "Park",
+            "content": "Alternative route",
+            "position": [
+                370,
+                387
+            ]
+        },
+        {
+            "identifier": "West",
+            "content": "Warehouse",
+            "position": [
+                125,
+                420
+            ]
+        }
+    ],
+    "edges": [
+        {
+            "identifier": "direct",
+            "vertex_identifier_first": "Depot",
+            "vertex_identifier_second": "Site",
+            "weight": 18,
+            "oriented": false
+        },
+        {
+            "identifier": "north",
+            "vertex_identifier_first": "Depot",
+            "vertex_identifier_second": "Hub",
+            "weight": 4,
+            "oriented": false
+        },
+        {
+            "identifier": "access",
+            "vertex_identifier_first": "Hub",
+            "vertex_identifier_second": "Gate",
+            "weight": 2,
+            "oriented": true
+        },
+        {
+            "identifier": "east",
+            "vertex_identifier_first": "Gate",
+            "vertex_identifier_second": "Site",
+            "weight": 3,
+            "oriented": false
+        },
+        {
+            "identifier": "west",
+            "vertex_identifier_first": "Depot",
+            "vertex_identifier_second": "West",
+            "weight": 3,
+            "oriented": false
+        },
+        {
+            "identifier": "south",
+            "vertex_identifier_first": "West",
+            "vertex_identifier_second": "Park",
+            "weight": 4,
+            "oriented": false
+        },
+        {
+            "identifier": "return",
+            "vertex_identifier_first": "Park",
+            "vertex_identifier_second": "Site",
+            "weight": 5,
+            "oriented": false
+        },
+        {
+            "identifier": "link",
+            "vertex_identifier_first": "Hub",
+            "vertex_identifier_second": "West",
+            "weight": 7,
+            "oriented": false
+        }
+    ]
+}

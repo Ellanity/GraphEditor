@@ -12,6 +12,7 @@ class Theme:
         self.BUTTON_COLOR_TEXT = (0, 0, 0)
         self.GRID_COLOR = (255, 255, 255)
         # text
+        self.ROUTE_COLOR = (0, 109, 93)
         self.FONT = "font/CONSOLA.TTF"
 
 
@@ -40,7 +41,8 @@ class OrangeDarkTheme(Theme):
         self.AREA_COLOR_ACTIVE = (40, 40, 40)
         self.CIRCLE_COLOR = (255, 128, 0)
         self.CIRCLE_COLOR_ACTIVE = (255, 153, 51)
-        self.EDGE_COLOR = (153, 76, 0)
+        self.ROUTE_COLOR = (92, 228, 185)
+        self.EDGE_COLOR = (181, 94, 7)
         self.EDGE_COLOR_ACTIVE = (255, 128, 0)
         self.BUTTON_COLOR_AREA = (40, 40, 40)
         self.BUTTON_COLOR_TEXT = (255, 128, 0)

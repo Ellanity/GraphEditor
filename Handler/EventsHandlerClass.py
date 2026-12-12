@@ -1,4 +1,9 @@
+import datetime
+import pickle
+import queue
+import shlex
 import threading
+from pathlib import Path
 
 from Handler.Commands import *
 from Handler.CustomButtonClass import *
@@ -8,8 +13,9 @@ class EventsHandler:
     def __init__(self, app):
         self.app = app
         # console
-        self.console_event_thread = self.EventThread("Console event thread", 1, self, "ConsoleHandler")
-        self.console_event_thread.setDaemon(True)
+        self.console_commands = queue.SimpleQueue()
+        self.console_event_thread = threading.Thread(target=self.read_console, daemon=True)
+        self.section = "graph"
         self.commands_list = list()
         self.__init_commands__()
         # display
@@ -21,63 +27,57 @@ class EventsHandler:
     def __init_commands__(self):
         self.commands_list = [
             # ## common
-            {"identifier": "render", "have_args": False, "action": CommandRender(self).run},
+            {"identifier": "render", "action": CommandRender(self).run},
             # ## graph
-            {"identifier": "graph create", "have_args": True, "action": CommandGraphCreate(self).run},
-            {"identifier": "graph choose", "have_args": True, "action": CommandGraphChoose(self).run},
-            {"identifier": "graph delete", "have_args": True, "action": CommandGraphDelete(self).run},
-            {"identifier": "graph print in store", "have_args": False, "action": CommandGraphPrintInStore(self).run},
-            {"identifier": "graph print current", "have_args": False, "action": CommandGraphPrintCurrent(self).run},
-            {"identifier": "graph export gepp", "have_args": True, "action": CommandGraphExportGepp(self).run},
-            {"identifier": "graph export json", "have_args": True, "action": CommandGraphExportJson(self).run},
-            {"identifier": "graph import", "have_args": True, "action": CommandGraphImport(self).run},
-            {"identifier": "graph rename", "have_args": True, "action": CommandGraphRename(self).run},
-            {"identifier": "graph reset color", "have_args": True, "action": CommandGraphResetColor(self).run},
-            {"identifier": "graph create erdos renyi", "have_args": True, "action": CommandGraphCreateErdosRenyiModel(self).run},
-            {"identifier": "graph colorize subgraphs", "have_args": True, "action": CommandGraphColorizeSubgraphs(self).run},
+            {"identifier": "graph create", "action": CommandGraphCreate(self).run},
+            {"identifier": "graph choose", "action": CommandGraphChoose(self).run},
+            {"identifier": "graph delete", "action": CommandGraphDelete(self).run},
+            {"identifier": "graph print in store", "action": CommandGraphPrintInStore(self).run},
+            {"identifier": "graph print current", "action": CommandGraphPrintCurrent(self).run},
+            {"identifier": "graph export gepp", "action": CommandGraphExportGepp(self).run},
+            {"identifier": "graph export", "action": CommandGraphExportJson(self).run},
+            {"identifier": "graph export json", "action": CommandGraphExportJson(self).run},
+            {"identifier": "graph import", "action": CommandGraphImport(self).run},
+            {"identifier": "graph rename", "action": CommandGraphRename(self).run},
+            {"identifier": "graph reset color", "action": CommandGraphResetColor(self).run},
+            {"identifier": "graph create erdos renyi", "action": CommandGraphCreateErdosRenyiModel(self).run},
+            {"identifier": "graph colorize subgraphs", "action": CommandGraphColorizeSubgraphs(self).run},
             # ## vertex
-            {"identifier": "vertex create", "have_args": True, "action": CommandVertexCreate(self).run},
-            {"identifier": "vertex delete", "have_args": True, "action": CommandVertexDelete(self).run},
-            {"identifier": "vertex paint", "have_args": True, "action": CommandVertexPaint(self).run},
-            {"identifier": "vertex content", "have_args": True, "action": CommandVertexContent(self).run},
-            {"identifier": "vertex rename", "have_args": True, "action": CommandVertexRename(self).run},
+            {"identifier": "vertex create", "action": CommandVertexCreate(self).run},
+            {"identifier": "vertex delete", "action": CommandVertexDelete(self).run},
+            {"identifier": "vertex paint", "action": CommandVertexPaint(self).run},
+            {"identifier": "vertex content", "action": CommandVertexContent(self).run},
+            {"identifier": "vertex rename", "action": CommandVertexRename(self).run},
             # ## edge
-            {"identifier": "edge create", "have_args": True, "action": CommandEdgeCreate(self).run},
-            {"identifier": "edge delete", "have_args": True, "action": CommandEdgeDelete(self).run},
-            {"identifier": "edge paint", "have_args": True, "action": CommandEdgePaint(self).run},
-            {"identifier": "edge rename", "have_args": True, "action": CommandEdgeRename(self).run},
-            {"identifier": "edge set weight", "have_args": True, "action": CommandEdgeSetWeight(self).run},
-            {"identifier": "edge change oriented state", "have_args": True, "action": CommandEdgeChangeOrientedState(self).run},
+            {"identifier": "edge create", "action": CommandEdgeCreate(self).run},
+            {"identifier": "edge delete", "action": CommandEdgeDelete(self).run},
+            {"identifier": "edge paint", "action": CommandEdgePaint(self).run},
+            {"identifier": "edge rename", "action": CommandEdgeRename(self).run},
+            {"identifier": "edge set weight", "action": CommandEdgeSetWeight(self).run},
+            {"identifier": "edge change oriented state", "action": CommandEdgeChangeOrientedState(self).run},
 
             # ## additional (event for lab)
-            {"identifier": "incidence matrix", "have_args": False, "action": CommandIncidenceMatrix(self).run},
-            {"identifier": "find min path", "have_args": True, "action": CommandFindMinPath(self).run},
-            {"identifier": "graph check complete", "have_args": False, "action": CommandGraphCheckComplete(self).run},
-            {"identifier": "graph make complete", "have_args": False, "action": CommandGraphMakeComplete(self).run},
-            {"identifier": "graph make circle", "have_args": False, "action": CommandGraphMakeCircle(self).run},
-            {"identifier": "graph vertexes rename all", "have_args": False, "action": CommandVertexRenameAll(self).run},
-            {"identifier": "graph edges rename all", "have_args": False, "action": CommandEdgeRenameAll(self).run},
-            {"identifier": "vertex find by content", "have_args": True, "action": CommandVertexFindByContent(self).run},
+            {"identifier": "incidence matrix", "action": CommandIncidenceMatrix(self).run},
+            {"identifier": "find min path", "action": CommandFindMinPath(self).run},
+            {"identifier": "graph check complete", "action": CommandGraphCheckComplete(self).run},
+            {"identifier": "graph make complete", "action": CommandGraphMakeComplete(self).run},
+            {"identifier": "graph make circle", "action": CommandGraphMakeCircle(self).run},
+            {"identifier": "graph rename all vertexes", "action": CommandVertexRenameAll(self).run},
+            {"identifier": "graph rename all edges", "action": CommandEdgeRenameAll(self).run},
+            {"identifier": "graph vertexes rename all", "action": CommandVertexRenameAll(self).run},
+            {"identifier": "graph edges rename all", "action": CommandEdgeRenameAll(self).run},
+            {"identifier": "vertex find by content", "action": CommandVertexFindByContent(self).run},
         ]
 
-    class EventThread(threading.Thread):
-        def __init__(self, name, identifier, event_handler, purpose):
-            threading.Thread.__init__(self)
-            self.threadID = identifier
-            self.name = name
-            self.purpose = purpose
-            self.event_handler = event_handler
-            self.event = ""
+        self.commands_list.sort(key=lambda command: len(command["identifier"]), reverse=True)
 
-        def run(self):
-            while True:
-                try:
-                    if self.purpose == "ConsoleHandler":
-                        self.event = input()
-                        self.event_handler.command(self.event)
-                    self.event_handler.app.clock.tick(10)
-                except Exception as ex:
-                    print("ConsoleThread:", ex)
+    def read_console(self):
+        # ## Graph changes and drawing always run in the same thread.
+        while True:
+            try:
+                self.console_commands.put(input())
+            except (EOFError, OSError, RuntimeError):
+                return
 
     def __init_buttons__(self):
         self.buttons = [
@@ -119,31 +119,44 @@ class EventsHandler:
         ]
 
     def update_buttons(self):
-        choose_graph_buttons = []
-        for button in self.buttons:
-            try:
-                button["button"].update()
-                if button["type"] == "graph choose":
-                    choose_graph_buttons.append(button)
-            except Exception as ex:
-                print("update_buttons:", ex)
+        graphs = self.app.store.graphs
+        self.buttons[:] = [b for b in self.buttons if b["type"] != "graph choose"
+                           or b["button"].graph in graphs]
+        listed = {b["button"].graph for b in self.buttons if b["type"] == "graph choose"}
+        for graph in graphs:
+            if graph not in listed:
+                self.buttons.append({"type": "graph choose", "button": ButtonGraphChoose(self, graph)})
 
-        choose_graph_buttons_to_delete = [button["button"].graph.identifier for button in choose_graph_buttons]
-        for graph in self.app.store.graphs:
-            if graph.identifier in choose_graph_buttons_to_delete:
-                choose_graph_buttons_to_delete.remove(graph.identifier)
+        row = 0
+        sections = ["GRAPH COMMANDS", "EDGE COMMANDS", "VERTEX COMMANDS"]
+        height = self.app.display.get_height()
+        step = max(29, min(33, (height - 260) // 13))
+        for entry in self.buttons:
+            name = entry["type"]
+            button = entry["button"]
+            button.visible = True
+            if name == "graph choose":
+                button.update()
+                continue
+            if name == "graph delete":
+                button.visible = self.app.store.current_graph is not None
+                button.position[0] = 8
             else:
-                new_button = {"type": "graph choose", "button": ButtonGraphChoose(self, graph)}
-                self.buttons.append(new_button)
+                button.panel_width = 248
+                if name == "main info":
+                    button.position = [8, 8]
+                elif name in sections:
+                    button.position = [8, 120 + sections.index(name) * 33]
+                elif name.split()[0] == self.section:
+                    button.position = [8, 226 + row * step]
+                    row += 1
+                else:
+                    button.visible = False
+            if button.visible:
+                button.update()
 
-        buttons_to_delete = []
-        for button in self.buttons:
-            if button["type"] == "graph choose":
-                if button["button"].graph.identifier in choose_graph_buttons_to_delete:
-                    buttons_to_delete.append(button)
-
-        for button in buttons_to_delete:
-            self.buttons.remove(button)
+    def button(self, name):
+        return next(entry["button"] for entry in self.buttons if entry["type"] == name)
 
     class DisplayHandler:
         def __init__(self, app):
@@ -153,6 +166,16 @@ class EventsHandler:
             self.display_full_screen = False
             self.display_sizes = (self.app.display.get_width(), self.app.display.get_height())
             # input text
+            self.inputs = {
+                "renaming_vertex": "vertex rename",
+                "renaming_edge": "edge rename",
+                "renaming_graph": "graph rename",
+                "typing_graph_to_import": "graph import",
+                "typing_vertex_content": "vertex content",
+                "typing_edge_weight": "edge set weight",
+                "typing_vertex_content_find": "vertex find by content",
+                "typing_erdos_renyi_model_args": "graph create erdos-renyi"
+            }
             self.renaming_vertex = False
             self.renaming_vertex_text = ""
             self.renaming_edge = False
@@ -174,9 +197,7 @@ class EventsHandler:
             self.double_click_pos = [0, 0]
 
         def run(self):
-            pygame.display.update()
             self.reset_event_bools()
-            self.app.events_handler.update_buttons()
             self.keyboard_pressed(pygame.key.get_pressed())
 
             events = pygame.event.get()
@@ -184,13 +205,16 @@ class EventsHandler:
                 if event.type == pygame.QUIT:
                     self.app.stop()
                 # ## ### DISPLAY SIZES
-                if pygame.VIDEORESIZE and not self.display_full_screen:
+                if event.type == pygame.VIDEORESIZE and not self.display_full_screen:
                     self.display_full_screen = False
-                    self.display_sizes = (self.app.display.get_width(), self.app.display.get_height())
+                    self.display_sizes = (max(800, event.w), max(660, event.h))
+                    if self.app.display.get_size() != self.display_sizes:
+                        self.app.display = pygame.display.set_mode(self.display_sizes, pygame.RESIZABLE)
+                    self.app.renderer.fit_graph()
                 if event.type == pygame.KEYDOWN:
                     self.keyboard_down(event)
 
-                # ## ### RIGHT MOUSE BUTTON CLICK
+                # ## ### PRIMARY BUTTON
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     if self.double_click_timer == 0 or self.double_click_timer > 0.25:
                         # first click
@@ -206,7 +230,7 @@ class EventsHandler:
                         self.double_click_timer = 0
                 if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                     self.right_mouse_up()
-                # ## ### LEFT MOUSE BUTTON CLICK
+                # ## ### SECONDARY BUTTON
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:
                     self.left_mouse_down()
                 if event.type == pygame.MOUSEBUTTONUP and event.button == 3:
@@ -217,12 +241,9 @@ class EventsHandler:
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 5:
                     self.wheel_mouse_backward()
 
-            if len(events) < 0:
-                return False
-
             self.mouse_movement()
             if self.double_click_timer != 0:
-                self.double_click_timer += self.app.events_handler.fps / 1000
+                self.double_click_timer += self.app.clock.get_time() / 1000
             return True
 
         def reset_event_bools(self):
@@ -230,9 +251,9 @@ class EventsHandler:
             self.selection_area = False
 
         def keyboard_pressed(self, keys_pressed):
-            if keys_pressed[pygame.K_LCTRL]:
+            if keys_pressed[pygame.K_LCTRL] or keys_pressed[pygame.K_RCTRL]:
                 self.selection_subgraph = True
-            if keys_pressed[pygame.K_LSHIFT]:
+            if keys_pressed[pygame.K_LSHIFT] and not self.active_input():
                 self.selection_area = True
                 if not self.app.store.subgraph_area["started"]:
                     mouse_position = pygame.mouse.get_pos()
@@ -246,274 +267,73 @@ class EventsHandler:
                         edge.active = False
                     self.app.store.current_subgraph_edges.clear()
 
+        def active_input(self):
+            return next((name for name in self.inputs if getattr(self, name)), None)
+
+        def cancel_input(self):
+            for name in self.inputs:
+                setattr(self, name, False)
+                setattr(self, name + "_text", "")
+            self.app.store.vertex_to_rename = self.app.store.edge_to_rename = None
+
         def keyboard_down(self, event):
-            # ## ### VERTEX RENAME
-            # get input
-            if self.renaming_vertex:
-                if self.app.store.vertex_to_rename is None or event.key == pygame.K_RETURN:
-                    self.renaming_vertex = False
-                    self.renaming_vertex_text = ""
-                    self.app.store.vertex_to_rename = None
-                else:
-                    if event.key == pygame.K_BACKSPACE:
-                        self.renaming_vertex_text = self.renaming_vertex_text[:-1]
-                    elif event.key == pygame.K_i:
-                        if self.app.store.current_vertex is not None and self.app.store.vertex_to_rename is not None \
-                                and self.app.store.current_vertex != self.app.store.vertex_to_rename:
-                            self.app.store.vertex_to_rename = self.app.store.current_vertex
-                            self.renaming_vertex_text = ""
+            store = self.app.store
+            name = self.active_input()
+            if name:
+                field = name + "_text"
+                value = getattr(self, field)
+                if event.key == pygame.K_ESCAPE:
+                    self.cancel_input()
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    self.app.events_handler.button(self.inputs[name]).click()
+                    self.cancel_input()
+                elif event.key == pygame.K_BACKSPACE:
+                    setattr(self, field, value[:-1])
+                elif event.unicode.isprintable():
+                    setattr(self, field, value + event.unicode)
+                return
 
-                    if event.key != pygame.K_RETURN and event.key != pygame.K_BACKSPACE:
-                        # if len(self.renaming_vertex_text) < 50:
-                        try:
-                            self.renaming_vertex_text += event.unicode
-                        except Exception as ex:
-                            print("vertex renaming: ", ex)
-
-                    self.app.store.current_graph.rename_vertex(identifier=self.app.store.vertex_to_rename.identifier,
-                                                               identifier_new=self.renaming_vertex_text)
-            # restart input
-            if not self.renaming_vertex:
-                self.renaming_vertex_text = ""
-                self.app.store.vertex_to_rename = None
-            # start input
-            if not self.renaming_vertex \
-                    and not self.renaming_edge \
-                    and not self.renaming_graph \
-                    and not self.typing_graph_to_import \
-                    and not self.typing_vertex_content \
-                    and not self.typing_edge_weight \
-                    and not self.typing_vertex_content_find \
-                    and not self.typing_erdos_renyi_model_args:
-                if event.key == pygame.K_i and len(self.app.store.current_subgraph_vertexes) == 1:
-                    self.renaming_vertex = True
-                    if self.app.store.vertex_to_rename != self.app.store.current_subgraph_vertexes[0]:
-                        self.renaming_vertex_text = ""
-                    self.app.store.vertex_to_rename = self.app.store.current_subgraph_vertexes[0]
-
-            # ## ### EDGE RENAME\
-            if self.renaming_edge:
-                if self.app.store.edge_to_rename is None or event.key == pygame.K_RETURN:
-                    self.renaming_edge = False
-                    self.renaming_edge_text = ""
-                    self.app.store.edge_to_rename = None
-                else:
-                    if event.key == pygame.K_BACKSPACE:
-                        self.renaming_edge_text = self.renaming_edge_text[:-1]
-                    elif event.key == pygame.K_i and self.app.store.current_edge != self.app.store.edge_to_rename:
-                        self.app.store.edge_to_rename = self.app.store.current_edge
-                        self.renaming_edge_text = ""
-                    elif event.key != pygame.K_RETURN:
-                        # if len(self.renaming_edge_text) < 50:
-                        self.renaming_edge_text += event.unicode
-
-                    self.app.store.current_graph.rename_edge(identifier=self.app.store.edge_to_rename.identifier,
-                                                             identifier_new=self.renaming_edge_text)
-            if not self.renaming_edge:
-                self.renaming_edge_text = ""
-                self.app.store.edge_to_rename = None
-
-            # ## ### GRAPH RENAME
-            if self.renaming_graph:
-                if self.app.store.current_graph is None or event.key == pygame.K_RETURN:
-                    self.renaming_graph = False
-                    self.renaming_graph_text = ""
-                    self.app.store.vertex_to_rename = None
-                else:
-                    if event.key == pygame.K_BACKSPACE:
-                        self.renaming_graph_text = self.renaming_graph_text[:-1]
-                    elif event.key != pygame.K_RETURN:
-                        self.renaming_graph_text += event.unicode
-
-                    self.app.store.current_graph.identifier = self.renaming_graph_text
-            if not self.renaming_graph:
-                self.renaming_graph_text = ""
-
-            # ## ### IMPORT GRAPH
-            if self.typing_graph_to_import:
-                if self.app.store.current_graph is None or event.key == pygame.K_RETURN:
-                    self.typing_graph_to_import = False
-                    self.app.store.import_graph(self.typing_graph_to_import_text)
-                    self.typing_graph_to_import_text = ""
-                else:
-                    if event.key == pygame.K_BACKSPACE:
-                        self.typing_graph_to_import_text = self.typing_graph_to_import_text[:-1]
-                    elif event.key != pygame.K_RETURN:
-                        self.typing_graph_to_import_text += event.unicode
-            if not self.typing_graph_to_import:
-                self.typing_graph_to_import_text = ""
-
-            # ## ### VERTEX CONTENT
-            if self.typing_vertex_content:
-                if self.app.store.current_graph is None or event.key == pygame.K_RETURN:
-                    self.typing_vertex_content = False
-                    if len(self.app.store.current_subgraph_vertexes) == 1:
-                        # noinspection PyUnresolvedReferences
-                        self.app.store.current_graph.set_vertex_content(
-                            identifier=self.app.store.current_subgraph_vertexes[0].identifier,
-                            content=self.typing_vertex_content_text)
-                    self.app.store.import_graph(self.typing_vertex_content_text)
-                    self.typing_vertex_content_text = ""
-                else:
-                    if event.key == pygame.K_BACKSPACE:
-                        self.typing_vertex_content_text = self.typing_vertex_content_text[:-1]
-                    elif event.key != pygame.K_RETURN:
-                        self.typing_vertex_content_text += event.unicode
-            if not self.typing_vertex_content:
-                self.typing_vertex_content_text = ""
-
-            # ## ### EDGE WEIGHT
-            if self.typing_edge_weight:
-                if self.app.store.current_graph is None or event.key == pygame.K_RETURN:
-                    self.typing_edge_weight = False
-                    if len(self.app.store.current_subgraph_edges) == 1:
-                        # noinspection PyUnresolvedReferences
-                        self.app.store.current_graph.set_edge_weight(
-                            identifier=self.app.store.current_subgraph_edges[0].identifier,
-                            weight=self.typing_edge_weight_text)
-                    self.typing_edge_weight_text = ""
-                else:
-                    if event.key == pygame.K_BACKSPACE:
-                        self.typing_edge_weight_text = self.typing_edge_weight_text[:-1]
-                    elif event.key != pygame.K_RETURN:
-                        self.typing_edge_weight_text += event.unicode
-            if not self.typing_edge_weight:
-                self.typing_edge_weight_text = ""
-
-            # ## ### FIND BY CONTENT
-            # get input
-            if self.typing_vertex_content_find:
-                if self.app.store.current_graph is None or event.key == pygame.K_RETURN:
-                    self.typing_vertex_content_find = False
-                    # ## ### body
-                    if self.app.store.current_graph is not None:
-                        for vertex in self.app.store.current_graph.vertexes:
-                            if str(vertex.content) == str(self.typing_vertex_content_find_text):
-                                vertex.color = (255, 0, 255)
-                                self.app.renderer.camera.position[0] = \
-                                    -(vertex.position[0]) + (self.app.display.get_width() / 2) / self.app.renderer.camera.scale
-                                self.app.renderer.camera.position[1] = \
-                                    -(vertex.position[1]) + (self.app.display.get_height() / 2) / self.app.renderer.camera.scale
-                                break
-                    # ## ###
-                    self.typing_vertex_content_find_text = ""
-                else:
-                    if event.key == pygame.K_BACKSPACE:
-                        self.typing_vertex_content_find_text = self.typing_vertex_content_find_text[:-1]
-                    elif event.key != pygame.K_RETURN:
-                        self.typing_vertex_content_find_text += event.unicode
-            if not self.typing_vertex_content_find:
-                self.typing_vertex_content_find_text = ""
-                
-            # ## ### GRAPH ERDOS_RENYI MODEL
-            # get input
-            if self.typing_erdos_renyi_model_args:
-                if self.app.store.current_graph is None or event.key == pygame.K_RETURN:
-                    self.typing_erdos_renyi_model_args = False
-                    # ## ### body
-                    args = str(self.typing_erdos_renyi_model_args_text).split(" ")
-                    self.app.store.graph_create_erdos_renyi_model(args[0], args[1])
-                    self.typing_erdos_renyi_model_args = False
-                    # ## ###
-                    self.typing_erdos_renyi_model_args_text = ""
-                else:
-                    if event.key == pygame.K_BACKSPACE:
-                        self.typing_erdos_renyi_model_args_text = self.typing_erdos_renyi_model_args_text[:-1]
-                    elif event.key != pygame.K_RETURN:
-                        self.typing_erdos_renyi_model_args_text += event.unicode
-            if not self.typing_erdos_renyi_model_args:
-                self.typing_erdos_renyi_model_args_text = ""
+            if event.key == pygame.K_ESCAPE:
+                self.app.clear_path()
+                store.clear_selection()
+                self.app.renderer.message = ""
+            if event.key == pygame.K_f:
+                self.app.renderer.fit_graph()
+            if event.key == pygame.K_w:
+                self.app.renderer.show_weights = not self.app.renderer.show_weights
+            if event.key == pygame.K_p:
+                self.app.events_handler.button("graph find min path").click()
+            if event.key == pygame.K_i and len(store.current_subgraph_vertexes) == 1:
+                self.app.events_handler.section = "vertex"
+                self.app.events_handler.button("vertex rename").click()
 
             # ## ### DISPLAY SIZE
-            if event.key == pygame.K_F11 or event.key == pygame.K_ESCAPE:
+            if event.key == pygame.K_F11 or (event.key == pygame.K_ESCAPE and self.display_full_screen):
                 if not self.display_full_screen and event.key == pygame.K_F11:
                     self.app.display = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
                     self.display_full_screen = True
                 else:
                     self.app.display = pygame.display.set_mode(self.display_sizes, pygame.RESIZABLE)
-                    self.app.display = pygame.display.set_mode(self.display_sizes, pygame.RESIZABLE)
                     self.display_full_screen = False
             # ## ### OTHER KEYS
-            if self.renaming_vertex_text or self.renaming_graph_text:
+            if self.app.store.current_graph is None:
                 return
             if event.key == pygame.K_DELETE:
-                # vertex
-                if self.app.store.current_vertex is not None:
-                    self.app.store.current_graph.delete_vertex(self.app.store.current_vertex.identifier)
-                    self.app.store.current_vertex = None
-                # vertexes subgraph
-                if len(self.app.store.current_subgraph_vertexes) is not None:
-                    vertexes_to_delete = self.app.store.current_subgraph_vertexes
-                    for vertex in vertexes_to_delete:
-                        self.app.store.current_graph.delete_vertex(vertex.identifier)
-                    self.app.store.current_subgraph_vertexes.clear()
-                # edge
-                if self.app.store.current_edge is not None:
-                    self.app.store.current_graph.delete_edge(self.app.store.current_edge.identifier)
-                if len(self.app.store.current_subgraph_edges) is not None:
-                    edges_to_delete = self.app.store.current_subgraph_edges
-                    for edge in edges_to_delete:
-                        self.app.store.current_graph.delete_edge(edge.identifier)
-                    self.app.store.current_subgraph_edges.clear()
+                self.app.events_handler.button("vertex delete").click()
+                self.app.events_handler.button("edge delete").click()
+                store.clear_selection()
             if event.key == pygame.K_n:
-                if self.app.store.current_edge is not None:
-                    self.app.store.current_edge.oriented = not self.app.store.current_edge.oriented
-                if self.app.store.current_subgraph_edges is not None:
-                    for edge in self.app.store.current_subgraph_edges:
-                        if edge != self.app.store.current_edge:
-                            edge.oriented = not edge.oriented
+                self.app.events_handler.button("edge change status oriented").click()
             if event.key == pygame.K_o:
-                if self.app.store.current_edge is not None and self.app.store.current_edge.oriented:
-                    ev1 = copy(self.app.store.current_edge.vertex_identifier_first)
-                    ev2 = copy(self.app.store.current_edge.vertex_identifier_second)
-                    self.app.store.current_edge.vertex_identifier_first = ev2
-                    self.app.store.current_edge.vertex_identifier_second = ev1
-                if self.app.store.current_subgraph_edges is not None:
-                    for edge in self.app.store.current_subgraph_edges:
-                        if edge != self.app.store.current_edge and edge.oriented:
-                            ev1 = copy(edge.vertex_identifier_first)
-                            ev2 = copy(edge.vertex_identifier_second)
-                            edge.vertex_identifier_first = ev2
-                            edge.vertex_identifier_second = ev1
+                self.app.events_handler.button("edge change orientation side").click()
             if event.key == pygame.K_e:
-                vertexes_identifiers_in_subgraph = [vertex.identifier for vertex in
-                                                    self.app.store.current_subgraph_vertexes]
-
-                edges_to_delete = []
-                for edge in self.app.store.current_graph.edges:
-                    if edge.vertex_identifier_first in vertexes_identifiers_in_subgraph \
-                            and edge.vertex_identifier_second in vertexes_identifiers_in_subgraph:
-                        edges_to_delete.append(edge)
-                for edge in edges_to_delete:
-                    self.app.store.current_graph.delete_edge(edge.identifier)
-
-                connected_vertexes = list()
-                for vertex1 in self.app.store.current_subgraph_vertexes:
-                    for vertex2 in self.app.store.current_subgraph_vertexes:
-                        if vertex1.identifier != vertex2.identifier \
-                                and vertex1.identifier not in connected_vertexes \
-                                and vertex2.identifier not in connected_vertexes:
-                            edge_identifier = f"e-{vertex1.identifier}-{vertex2.identifier}-{random.randint(0, 1000000)}"
-                            vertex_identifier_first = vertex1.identifier
-                            vertex_identifier_second = vertex2.identifier
-                            oriented = False
-                            self.app.store.current_graph.add_edge(
-                                identifier=edge_identifier,
-                                vertex_identifier_first=vertex_identifier_first,
-                                vertex_identifier_second=vertex_identifier_second,
-                                oriented=oriented)
-                    connected_vertexes.append(vertex1.identifier)
-            if event.key == pygame.K_PRINTSCREEN: # and self.selection_subgraph:
-                graph_name = self.app.store.current_graph.identifier if self.app.store.current_graph is not None else "none"
-                screenshot_name = f"graph_editor_screenshot_{graph_name}_date_{datetime.datetime.now()}.png"
-                path = f"screenshots/{screenshot_name}".replace(" ", "_").replace(":", "-")
-                try:
-                    with open(path, 'wb') as file:
-                        pass
-                    pygame.image.save(self.app.display, str(path))
-                    print(f"picture saved to {path}")
-                except Exception as ex:
-                    print(ex)
+                self.app.events_handler.button("edge create").click()
+            if event.key == pygame.K_PRINTSCREEN:
+                folder = Path("screenshots")
+                folder.mkdir(exist_ok=True)
+                path = folder / f"graph_{datetime.datetime.now():%Y%m%d_%H%M%S_%f}.png"
+                pygame.image.save(self.app.display, str(path))
+                self.app.renderer.notify(f"Saved {path}")
 
         def right_mouse_down(self):
 
@@ -521,13 +341,33 @@ class EventsHandler:
             # ## check button
             self.app.store.current_button = self.app.renderer.check_buttons_intersection(mouse_position)
             if self.app.store.current_button is not None:
-                self.app.store.current_button["button"].active = True
-                self.app.store.current_button["button"].click()
+                entry = self.app.store.current_button
+                name = entry["type"]
+                if self.active_input() and self.inputs[self.active_input()] != name:
+                    self.cancel_input()
+                if self.app.store.current_graph is None and name not in (
+                        "main info", "graph create", "graph create erdos-renyi", "graph import"
+                ) and not name.endswith("COMMANDS"):
+                    self.app.renderer.notify("Create or import a graph first")
+                    return
+                if name in ("edge set weight", "edge rename") and len(self.app.store.current_subgraph_edges) != 1:
+                    self.app.renderer.notify("Select one edge first")
+                    return
+                if name in ("vertex content", "vertex rename") and len(self.app.store.current_subgraph_vertexes) != 1:
+                    self.app.renderer.notify("Select one vertex first")
+                    return
+                entry["button"].active = True
+                entry["button"].click()
+                if name in ("vertex delete", "edge delete"):
+                    self.app.store.clear_selection()
                 return
-            # ## if no button, check vertex
-            else:
-                self.app.store.current_vertex = self.app.renderer.get_vertex_by_position(position=mouse_position)
-                self.app.store.current_edge = self.app.renderer.get_edge_by_position(position=mouse_position)
+            self.cancel_input()
+            vertex = self.app.renderer.get_vertex_by_position(mouse_position)
+            edge = self.app.renderer.get_edge_by_position(mouse_position) if not vertex else None
+            if not self.selection_subgraph:
+                self.app.store.clear_selection()
+            self.app.store.current_vertex = vertex
+            self.app.store.current_edge = edge
             if self.app.store.current_vertex is not None:
                 # append current vertex in subgraph
                 if self.app.store.current_vertex not in self.app.store.current_subgraph_vertexes:
@@ -548,41 +388,18 @@ class EventsHandler:
                 self.app.renderer.camera.move_shift_start = mouse_position
                 self.app.store.reset_subgraph_area()
 
-            if not self.selection_subgraph:
-                if self.app.store.current_vertex is not None:
-                    for vertex in self.app.store.current_subgraph_vertexes:
-                        vertex.active = False
-                    self.app.store.current_subgraph_vertexes.clear()
-                    self.app.store.current_vertex.active = True
-                    self.app.store.current_subgraph_vertexes.append(self.app.store.current_vertex)
-                if self.app.store.current_edge is not None:
-                    for edge in self.app.store.current_subgraph_edges:
-                        edge.active = False
-                    self.app.store.current_subgraph_edges.clear()
-                    self.app.store.current_edge.active = True
-                    self.app.store.current_subgraph_edges.append(self.app.store.current_edge)
-
         def right_mouse_double_click(self):
-
             mouse_position = list(pygame.mouse.get_pos())
-            # ## check button
-            vertex = None
-            edge = None
-            self.app.store.current_button = self.app.renderer.check_buttons_intersection(mouse_position)
-            if self.app.store.current_button is not None:
-                self.app.store.current_button["button"].active = True
-                self.app.store.current_button["button"].click()
+            if self.app.renderer.check_buttons_intersection(mouse_position):
+                self.right_mouse_down()
                 return
-            # ## check vertex and edge
-            else:
-                vertex = self.app.renderer.get_vertex_by_position(position=mouse_position)
-                edge = self.app.renderer.get_edge_by_position(position=mouse_position)
-            if vertex is not None or edge is not None:
+            if self.app.renderer.get_vertex_by_position(mouse_position) or self.app.renderer.get_edge_by_position(mouse_position):
+                self.right_mouse_down()
                 return
             # ## if it's empty space => create vertex
             if self.app.store.current_graph is not None:
-                new_vertex_name = ("vertex_" + str(datetime.datetime.now()) + "-" + str(
-                    random.randint(0, 1000000000))).replace(" ", "_")
+                graph = self.app.store.current_graph
+                new_vertex_name = graph.next_identifier("v", graph.vertexes)
                 content = "content"
                 position = [0, 0]
                 position[0] = mouse_position[0] / self.app.renderer.camera.scale - self.app.renderer.camera.position[0]
@@ -593,16 +410,7 @@ class EventsHandler:
             # ## camera disable movement
             self.app.renderer.camera.move_state = False
             self.app.renderer.camera.reset_shift()
-            # ## vertex disable movement
-            if not self.selection_subgraph:
-                # vertexes
-                for vertex in self.app.store.current_subgraph_vertexes:
-                    vertex.active = False
-                self.app.store.current_subgraph_vertexes.clear()
-                # edges
-                for edge in self.app.store.current_subgraph_edges:
-                    edge.active = False
-                self.app.store.current_subgraph_edges.clear()
+            # ## Retain selection for keyboard and menu actions.
             for vertex in self.app.store.current_subgraph_vertexes:
                 vertex.reset_shift()
             if self.app.store.current_graph is not None:
@@ -648,6 +456,14 @@ class EventsHandler:
             if self.app.store.current_button_info is not None:
                 self.app.store.current_button_info["button"].show_info = False
 
+        def zoom(self, percent):
+            camera = self.app.renderer.camera
+            mouse_x, mouse_y = pygame.mouse.get_pos()
+            old_scale = camera.scale
+            camera.change_scale(percent)
+            camera.position[0] += mouse_x * (1 / camera.scale - 1 / old_scale)
+            camera.position[1] += mouse_y * (1 / camera.scale - 1 / old_scale)
+
         def wheel_mouse_forward(self):
             button = self.app.renderer.check_buttons_intersection(pygame.mouse.get_pos())
             if button is not None and button["type"] == "graph choose":
@@ -661,7 +477,7 @@ class EventsHandler:
                         if button["type"] == "graph choose":
                             button["button"].height_shift += 33
             else:
-                self.app.renderer.camera.change_scale(0.05)
+                self.zoom(0.1)
 
         def wheel_mouse_backward(self):
             button = self.app.renderer.check_buttons_intersection(pygame.mouse.get_pos())
@@ -676,7 +492,7 @@ class EventsHandler:
                         if button["type"] == "graph choose":
                             button["button"].height_shift -= 33
             else:
-                self.app.renderer.camera.change_scale(-0.1)
+                self.zoom(1 / 1.1 - 1)
 
         def mouse_movement(self):
             # ## ### RIGHT MOUSE BUTTON PRESSED AND MOVED
@@ -722,28 +538,33 @@ class EventsHandler:
         self.console_event_thread.start()
         while True:
             try:
-                event = self.display_handler.run()
-                if event:
-                    self.command("render")
-            except Exception as _:
-                pass
-                # print("check_events:", ex)
+                if not self.console_commands.empty():
+                    self.command(self.console_commands.get())
+                self.display_handler.run()
+            except (ValueError, TypeError, KeyError, IndexError, OSError, pickle.UnpicklingError, EOFError) as ex:
+                self.app.renderer.notify(str(ex))
+            self.app.draw()
             self.app.clock.tick(self.fps)
 
     def command(self, command_get):
-        parsed = list()
-        action = None
-        # parse command
-        for command in self.commands_list:
-            if command_get[:len(command["identifier"])] == command["identifier"]:
-                if command["have_args"] is True:
-                    parsed = command_get[len(command["identifier"]):].split(" ")
-                action = command["action"]
-                # while '' in parsed:
-                if '' in parsed:
-                    parsed.remove('')
-                # ## found needed command
-                break
-        if action is not None:
-            action(parsed)
-        return
+        try:
+            words = shlex.split(command_get)
+            if not words:
+                return
+            if words == ["quit"]:
+                self.app.stop()
+            for command in self.commands_list:
+                prefix = command["identifier"].split()
+                if words[:len(prefix)] == prefix:
+                    args = words[len(prefix):]
+                    if args and prefix == ["render"]:
+                        raise ValueError("render takes no arguments")
+                    if self.app.store.current_graph is None and prefix[0] in ("vertex", "edge"):
+                        raise ValueError("No graph selected")
+                    command["action"](args)
+                    return
+            raise ValueError("Unknown command")
+        except IndexError:
+            self.app.renderer.notify("Missing arguments, see README.md")
+        except (ValueError, TypeError, KeyError, OSError, pickle.UnpicklingError, EOFError) as ex:
+            self.app.renderer.notify(str(ex))
