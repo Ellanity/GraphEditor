@@ -10,6 +10,8 @@ PathResult = namedtuple("PathResult", "vertexes edges weight")
 class GraphCalculator:
     def __init__(self):
         self.graph = None
+        self.last_query = None
+        self.last_path = None
 
     def set_graph(self, graph):
         self.graph = graph
@@ -39,20 +41,10 @@ class GraphCalculator:
         return matrix
 
     def check_is_the_graph_complete(self, graph):
-        for vertex in graph.vertexes:
-            connected_vertexes = list()
-            for edge in graph.edges:
-                if edge.vertex_identifier_second == vertex.identifier \
-                        and edge.vertex_identifier_first != vertex.identifier:
-                    if edge.vertex_identifier_first not in connected_vertexes:
-                        connected_vertexes.append(edge.vertex_identifier_first)
-                if edge.vertex_identifier_first == vertex.identifier \
-                        and edge.vertex_identifier_second != vertex.identifier:
-                    if edge.vertex_identifier_second not in connected_vertexes:
-                        connected_vertexes.append(edge.vertex_identifier_second)
-            if len(connected_vertexes) != len(graph.vertexes) - 1:
-                return False
-        return True
+        pairs = {frozenset((e.vertex_identifier_first, e.vertex_identifier_second))
+                 for e in graph.edges if e.vertex_identifier_first != e.vertex_identifier_second}
+        count = len(graph.vertexes)
+        return len(pairs) == count * (count - 1) // 2
 
     def graph_make_complete(self, graph):
         graph.connect_vertexes(graph.vertexes)
@@ -70,6 +62,20 @@ class GraphCalculator:
         return adjacency
 
     def find_min_path(self, graph, vertex_first, vertex_second):
+        # ## The editor can mutate edges directly. Compare values, not a graph id.
+        # Coordinates, selection and user colors do not affect the shortest path.
+        query = (vertex_first, vertex_second, [v.identifier for v in graph.vertexes],
+                 [(e.identifier, e.vertex_identifier_first, e.vertex_identifier_second,
+                   e.weight, e.oriented) for e in graph.edges])
+        if query != self.last_query:
+            self.last_path = self._dijkstra(graph, vertex_first, vertex_second)
+            self.last_query = query
+        if self.last_path is None:
+            return None
+        path = self.last_path
+        return PathResult(path.vertexes.copy(), path.edges.copy(), path.weight)
+
+    def _dijkstra(self, graph, vertex_first, vertex_second):
         # ## Dijkstra. Store the actual edge, not just its end points:
         # a graph can have parallel edges with different weights.
         adjacency = self.get_adjacency_list(graph)

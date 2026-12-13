@@ -19,15 +19,16 @@ class EventsHandler:
         self.commands_list = list()
         self.__init_commands__()
         # display
-        self.fps = 20
+        self.fps = 60
         self.display_handler = self.DisplayHandler(self.app)
         self.buttons = list()
         self.__init_buttons__()
 
     def __init_commands__(self):
+        self.render_command = CommandRender(self).run
         self.commands_list = [
             # ## common
-            {"identifier": "render", "action": CommandRender(self).run},
+            {"identifier": "render", "action": self.render_command},
             # ## graph
             {"identifier": "graph create", "action": CommandGraphCreate(self).run},
             {"identifier": "graph choose", "action": CommandGraphChoose(self).run},
@@ -127,31 +128,43 @@ class EventsHandler:
             if graph not in listed:
                 self.buttons.append({"type": "graph choose", "button": ButtonGraphChoose(self, graph)})
 
-        row = 0
-        sections = ["GRAPH COMMANDS", "EDGE COMMANDS", "VERTEX COMMANDS"]
+        # ## One open section. Order related actions together without
+        # changing their command ids, including the original console aliases.
+        sections = ["GRAPH COMMANDS", "VERTEX COMMANDS", "EDGE COMMANDS"]
+        graph_rows = ["graph create", "graph import", "graph export json", "graph export gepp",
+                      "graph find min path", "graph colorize subgraphs", "graph create erdos-renyi",
+                      "graph make circle", "graph make complete", "graph rename", "graph rename all edges",
+                      "graph rename all vertexes", "graph reset color"]
         height = self.app.display.get_height()
-        step = max(29, min(33, (height - 260) // 13))
+        step = max(31, min(38, (height - 238) // 13))
+        row = graph_row = 0
         for entry in self.buttons:
             name = entry["type"]
             button = entry["button"]
+            button.kind = name
             button.visible = True
             if name == "graph choose":
                 button.update()
+                button.position[1] = 15 + graph_row * 35 + button.height_shift
+                graph_row += 1
                 continue
+            button.width, button.height = 220, step - 2
             if name == "graph delete":
                 button.visible = self.app.store.current_graph is not None
-                button.position[0] = 8
+                button.position = [14, height - 48]
+                button.height = 34
+            elif name == "main info":
+                button.position = [14, 14]
+                button.height = 42
+            elif name in sections:
+                button.position = [14 + 74 * sections.index(name), 82]
+                button.width, button.height = 72, 32
+            elif name.split()[0] == self.section:
+                index = graph_rows.index(name) if self.section == "graph" else row
+                button.position = [14, 137 + index * step + (index >= 4) * 10 + (index >= 9) * 10]
+                row += 1
             else:
-                button.panel_width = 248
-                if name == "main info":
-                    button.position = [8, 8]
-                elif name in sections:
-                    button.position = [8, 120 + sections.index(name) * 33]
-                elif name.split()[0] == self.section:
-                    button.position = [8, 226 + row * step]
-                    row += 1
-                else:
-                    button.visible = False
+                button.visible = False
             if button.visible:
                 button.update()
 
@@ -241,10 +254,13 @@ class EventsHandler:
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 5:
                     self.wheel_mouse_backward()
 
+            if any(event.type in (pygame.WINDOWEXPOSED, pygame.WINDOWRESTORED, pygame.VIDEORESIZE)
+                   for event in events):
+                self.app.renderer.invalidate()
             self.mouse_movement()
             if self.double_click_timer != 0:
                 self.double_click_timer += self.app.clock.get_time() / 1000
-            return True
+            return bool(events) or self.selection_area or self.app.renderer.camera.move_state
 
         def reset_event_bools(self):
             self.selection_subgraph = False
@@ -301,6 +317,8 @@ class EventsHandler:
                 self.app.renderer.fit_graph()
             if event.key == pygame.K_w:
                 self.app.renderer.show_weights = not self.app.renderer.show_weights
+            if event.key == pygame.K_l:
+                self.app.renderer.show_labels = not self.app.renderer.show_labels
             if event.key == pygame.K_p:
                 self.app.events_handler.button("graph find min path").click()
             if event.key == pygame.K_i and len(store.current_subgraph_vertexes) == 1:
@@ -315,6 +333,8 @@ class EventsHandler:
                 else:
                     self.app.display = pygame.display.set_mode(self.display_sizes, pygame.RESIZABLE)
                     self.display_full_screen = False
+                self.app.renderer.invalidate()
+                self.app.renderer.fit_graph()
             # ## ### OTHER KEYS
             if self.app.store.current_graph is None:
                 return
@@ -362,6 +382,12 @@ class EventsHandler:
                     self.app.store.clear_selection()
                 return
             self.cancel_input()
+            for rect, key in self.app.renderer.shortcuts:
+                if rect.collidepoint(mouse_position):
+                    self.keyboard_down(pygame.event.Event(pygame.KEYDOWN, key=key, unicode=""))
+                    return
+            if self.app.renderer.is_panel(mouse_position):
+                return
             vertex = self.app.renderer.get_vertex_by_position(mouse_position)
             edge = self.app.renderer.get_edge_by_position(mouse_position) if not vertex else None
             if not self.selection_subgraph:
@@ -390,7 +416,7 @@ class EventsHandler:
 
         def right_mouse_double_click(self):
             mouse_position = list(pygame.mouse.get_pos())
-            if self.app.renderer.check_buttons_intersection(mouse_position):
+            if self.app.renderer.is_panel(mouse_position) or self.app.renderer.check_buttons_intersection(mouse_position):
                 self.right_mouse_down()
                 return
             if self.app.renderer.get_vertex_by_position(mouse_position) or self.app.renderer.get_edge_by_position(mouse_position):
@@ -431,6 +457,8 @@ class EventsHandler:
             self.app.store.current_button_info = self.app.renderer.check_buttons_intersection(position=mouse_position)
             if self.app.store.current_button_info is not None:
                 self.app.store.current_button_info["button"].show_info = True
+                return
+            if self.app.renderer.is_panel(mouse_position):
                 return
             # vertex
             self.app.store.current_vertex_info = self.app.renderer.get_vertex_by_position(position=mouse_position)
@@ -475,7 +503,7 @@ class EventsHandler:
                 if min_height_of_choose_graph_button < 0:
                     for button in self.app.events_handler.buttons:
                         if button["type"] == "graph choose":
-                            button["button"].height_shift += 33
+                            button["button"].height_shift += 35
             else:
                 self.zoom(0.1)
 
@@ -490,7 +518,7 @@ class EventsHandler:
                 if max_height_of_choose_graph_button > self.app.display.get_height():
                     for button in self.app.events_handler.buttons:
                         if button["type"] == "graph choose":
-                            button["button"].height_shift -= 33
+                            button["button"].height_shift -= 35
             else:
                 self.zoom(1 / 1.1 - 1)
 
@@ -536,14 +564,23 @@ class EventsHandler:
 
     def check_events(self):
         self.console_event_thread.start()
+        delete_button = self.button("graph delete")
         while True:
+            redraw = not self.console_commands.empty()
             try:
-                if not self.console_commands.empty():
+                if redraw:
                     self.command(self.console_commands.get())
-                self.display_handler.run()
+                redraw = self.display_handler.run() or redraw
             except (ValueError, TypeError, KeyError, IndexError, OSError, pickle.UnpicklingError, EOFError) as ex:
                 self.app.renderer.notify(str(ex))
-            self.app.draw()
+                redraw = True
+            # ## No raster work while idle. Expiring feedback still gets one frame.
+            now = pygame.time.get_ticks()
+            if self.app.renderer.message and now >= self.app.renderer.message_until:
+                self.app.renderer.message = ""
+                redraw = True
+            if redraw or delete_button.pending and now >= delete_button.deadline:
+                self.app.draw()
             self.app.clock.tick(self.fps)
 
     def command(self, command_get):

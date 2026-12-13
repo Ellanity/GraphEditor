@@ -43,6 +43,23 @@ class GraphTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.graph.set_edge_weight("short", -1)
 
+    def test_route_cache_follows_edits(self):
+        graph = self.graph
+        graph.add_edge("road", "B", "A", True)
+        query = self.calculator.find_min_path
+        self.assertIsNone(query(graph, "A", "B"))
+        graph.edges[0].oriented = False
+        result = query(graph, "A", "B")
+        result.edges.clear()
+        self.assertEqual(query(graph, "A", "B").edges, ["road"])
+        graph.edges[0].weight = 0
+        self.assertEqual(query(graph, "A", "B").weight, 0)
+        graph.rename_edge("road", "bridge")
+        self.assertEqual(query(graph, "A", "B").edges, ["bridge"])
+        graph.delete_vertex("A")
+        with self.assertRaises(ValueError):
+            query(graph, "A", "B")
+
     def test_direction_and_components(self):
         self.graph.add_edge("a", "A", "B", True)
         matrix = self.calculator.get_adjacency_matrix(self.graph)
@@ -55,6 +72,15 @@ class GraphTest(unittest.TestCase):
         self.assertEqual(len(self.graph.edges), 3)
         self.assertEqual(self.graph.edges[0].weight, 9)
         self.assertTrue(self.graph.edges[0].oriented)
+
+    def test_complete_ignores_parallel_edges_and_loops(self):
+        for name, a, b in (("one", "A", "B"), ("two", "B", "A"), ("three", "B", "C"), ("loop", "C", "C")):
+            self.graph.add_edge(name, a, b, True)
+        self.assertFalse(self.calculator.check_is_the_graph_complete(self.graph))
+        self.graph.add_edge("last", "C", "A")
+        self.assertTrue(self.calculator.check_is_the_graph_complete(self.graph))
+        self.graph.delete_vertex("B")
+        self.assertEqual([edge.identifier for edge in self.graph.edges], ["loop", "last"])
 
     def test_numbered_names_do_not_collide(self):
         self.graph.rename_vertex("A", "v2")
@@ -189,6 +215,50 @@ class EditorTest(unittest.TestCase):
         self.assertEqual(self.app.store.current_graph.vertexes[0].content, "open")
         self.assertEqual(len(self.app.store.graphs), 1)
         self.assertEqual(len(self.app.store.current_graph.edges), 8)
+
+    def test_frame_and_shortcuts(self):
+        renderer = self.app.renderer
+        graph = self.app.store.current_graph
+        self.app.find_path("Depot", "Site")
+        self.app.draw()
+        with patch("pygame.display.flip") as flip:
+            self.app.draw()
+            flip.assert_not_called()
+
+        def pixels():
+            return pygame.image.tobytes(self.app.display, "RGB")
+
+        before = pixels()
+        for step in (10, 20):
+            graph.vertexes[0].position[1] += step
+            self.app.draw()
+        moved = pixels()
+        self.assertNotEqual(before, moved)
+        renderer.invalidate()
+        self.app.draw()
+        self.assertEqual(moved, pixels())
+
+        shortcuts = {key: rect.center for rect, key in renderer.shortcuts}
+        self.click(shortcuts[pygame.K_w])
+        self.click(shortcuts[pygame.K_l])
+        self.assertFalse(renderer.show_weights)
+        self.assertFalse(renderer.show_labels)
+        self.assertEqual(renderer.route.weight, 9)
+        self.click(shortcuts[pygame.K_ESCAPE])
+        self.assertIsNone(renderer.route)
+
+    def test_graph_chip_and_removed_endpoint(self):
+        button = self.handler.button("graph choose")
+        self.app.draw()
+        self.assertEqual(button.position[0] + button.width, self.app.display.get_width() - 19)
+        self.handler.command("graph rename routes afternoon")
+        self.app.draw()
+        self.assertEqual(button.content[0]["string"], "afternoon")
+        self.app.find_path("Depot", "Site")
+        self.app.store.current_graph.delete_vertex("Site")
+        self.app.draw()
+        self.assertIsNone(self.app.renderer.route)
+        self.assertIn("Site", self.app.renderer.message)
 
     def test_sections_do_not_cover_each_other(self):
         for size in ((800, 660), (1060, 740), (1366, 768)):

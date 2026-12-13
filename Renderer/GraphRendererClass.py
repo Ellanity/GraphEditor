@@ -1,14 +1,22 @@
-import math
-from math import sqrt
-from functools import lru_cache
 from pathlib import Path
 from Renderer.ThemeClass import *
 import pygame
 
 
-@lru_cache(maxsize=16)
-def get_font(name, size):
-    return pygame.font.Font(name, size)
+@lru_cache(maxsize=512)
+def node_icon(radius, fill, stroke, selected, active):
+    size = 2 * radius + 14
+    canvas = pygame.Surface((size, size), pygame.SRCALPHA)
+    center = (size // 2, size // 2)
+    if selected or active:
+        pygame.draw.circle(canvas, (*stroke, 44), center, radius + 6)
+    if selected and active:
+        pygame.draw.circle(canvas, active, center, radius + 5, 2)
+    pygame.draw.circle(canvas, fill, center, radius)
+    pygame.draw.circle(canvas, stroke, center, radius, 2)
+    if selected or active:
+        pygame.draw.circle(canvas, stroke, center, max(2, radius - 4))
+    return canvas
 
 
 class GraphRenderer:
@@ -34,6 +42,22 @@ class GraphRenderer:
         self.show_weights = False
         self.message = ""
         self.message_until = 0
+        self.shortcuts = []
+        self.show_labels = True
+        self._frame = None
+        self._paper = None
+        self._paper_key = None
+        self._links = None
+        self._link_key = None
+        self._previous_positions = {}
+        self._moving = set()
+
+    def invalidate(self):
+        self._frame = self._link_key = None
+
+    def is_panel(self, position):
+        x, y = position
+        return x < 248 or y < 58 or y > self.display.get_height() - 112
 
     def notify(self, text):
         self.message = text
@@ -54,9 +78,8 @@ class GraphRenderer:
         self.graph.calculate_graph_borders()
         x1, x2, y1, y2 = self.graph.borders
         width, height = self.display.get_size()
-        left = min(290, width * 0.4)
-        right = max(left + 30, width - 96)
-        top, bottom = 94, max(130, height - 142)
+        left, right = 326, max(356, width - 77)
+        top, bottom = 121, max(150, height - 178)
         self.camera.scale = min(1.5, (right - left) / max(1, x2 - x1),
                                 (bottom - top) / max(1, y2 - y1))
         self.camera.position = [(left + right) / (2 * self.camera.scale) - (x1 + x2) / 2,
@@ -67,6 +90,8 @@ class GraphRenderer:
 
     def set_graph(self, graph):
         if self.graph is not graph:
+            self.invalidate()
+            self._previous_positions = {}
             self.graph = graph
             self.vertex_show_info = self.edge_show_info = None
             self.selected_area = {}
@@ -81,7 +106,9 @@ class GraphRenderer:
         self.camera.set_borders([-border for border in camera_borders])
 
     def set_display(self, display):
-        self.display = display
+        if self.display is not display:
+            self.invalidate()
+            self.display = display
 
     def set_buttons(self, buttons):
         self.buttons = buttons
@@ -95,8 +122,7 @@ class GraphRenderer:
         else:
             self.theme = self.dark_theme
 
-        for button in self.buttons:
-            button["button"].set_theme(self.theme)
+        self.invalidate()
 
     def get_vertexes_by_area(self, area):
         if self.graph is None:
@@ -232,134 +258,135 @@ class GraphRenderer:
             self.text_size = 18
 
     def render_background(self):
-        self.display.fill(self.theme.BG_COLOR)
+        # ## The dot grid is stationary. Only rebuild on resize or theme change.
+        key = (self.display.get_size(), self.theme)
+        if self._paper_key != key:
+            self._paper = pygame.Surface(self.display.get_size()).convert()
+            self._paper.fill(self.theme.BG_COLOR)
+            for x in range(264, self._paper.get_width(), 24):
+                for y in range(72, self._paper.get_height(), 24):
+                    pygame.draw.circle(self._paper, self.theme.GRID_COLOR, (x, y), 1)
+            self._paper_key = key
+        self.display.blit(self._paper, (0, 0))
 
-        if self.graph is None:
+    def draw_edge(self, canvas, edge, positions, color, selected=False):
+        a = positions[edge.vertex_identifier_first]
+        b = positions[edge.vertex_identifier_second]
+        if edge.vertex_identifier_first == edge.vertex_identifier_second:
+            radius = self.setting.loop_edge_radius * self.camera.scale
+            pygame.draw.circle(canvas, color, a - (0, radius), radius, 2)
             return
-
-        if len(self.graph.borders) >= 4:
-            x1 = (self.graph.borders[0] + self.camera.position[0]) * self.camera.scale
-            x2 = (self.graph.borders[1] + self.camera.position[0]) * self.camera.scale
-            y1 = (self.graph.borders[2] + self.camera.position[1]) * self.camera.scale
-            y2 = (self.graph.borders[3] + self.camera.position[1]) * self.camera.scale
+        if a == b:
+            return
+        if selected:
+            pygame.draw.line(canvas, color, a, b, 4)
         else:
-            x1 = x2 = self.camera.position[0] * self.camera.scale
-            y1 = y2 = self.camera.position[1] * self.camera.scale
+            pygame.draw.aaline(canvas, color, a, b)
+        if edge.oriented:
+            direction = (b - a).normalize()
+            tip = b - direction * self.setting.vertexes_radius
+            base = tip - direction * self.setting.arrow_size
+            side = direction.rotate(90) * self.setting.arrow_size / 2
+            pygame.draw.polygon(canvas, color, (tip, base + side, base - side))
 
-        uneven_border_width = 15
-        cell_size = 20
-        count_x = math.ceil((x2 - x1) / cell_size)
-        count_y = math.ceil((y2 - y1) / cell_size)
-        x2 = x1 + count_x * cell_size + uneven_border_width
-        y2 = y1 + count_y * cell_size + uneven_border_width
-        x1 -= uneven_border_width
-        y1 -= uneven_border_width
-
-        for i in range(max(0, int(-x1 / cell_size) - 1),
-                       min(count_x + 1, int((self.display.get_width() - x1) / cell_size) + 1)):
-            x = x1 + uneven_border_width + i * cell_size
-            pygame.draw.line(self.display, self.theme.GRID_COLOR, (x, y1), (x, y2))
-        for i in range(max(0, int(-y1 / cell_size) - 1),
-                       min(count_y + 1, int((self.display.get_height() - y1) / cell_size) + 1)):
-            y = y1 + uneven_border_width + i * cell_size
-            pygame.draw.line(self.display, self.theme.GRID_COLOR, (x1, y), (x2, y))
-
-    def render_edges(self):
+    def render_edges(self, positions, edge_data):
         self.edge_show_info = None
-        if self.graph is None:
+        if not self.graph:
+            self.render_background()
             return
-        positions = {v.identifier: self.screen_position(v) for v in self.graph.vertexes}
+
+        # ## Keep one layer of ordinary lines. On a drag only the edges
+        # touching moved vertices need new geometry. The route stays on top.
+        moved = {name for name, pos in positions.items() if self._previous_positions.get(name) != pos}
+        self._previous_positions = positions
+        if moved:
+            self._moving = moved if len(moved) <= min(16, len(positions) // 2) else set()
+        moving = self._moving
+        fixed = [(name, pos) for name, pos in positions.items() if name not in moving]
+        key = (self.display.get_size(), self.theme, self.camera.scale, edge_data, fixed)
+        if self._link_key != key:
+            self.render_background()
+            self._dynamic_edges = []
+            for edge in self.graph.edges:
+                if edge.vertex_identifier_first in moving or edge.vertex_identifier_second in moving:
+                    self._dynamic_edges.append(edge)
+                else:
+                    self.draw_edge(self.display, edge, positions, edge.color or self.theme.EDGE_COLOR)
+            self._links = self.display.copy()
+            self._link_key = key
+        else:
+            self.display.blit(self._links, (0, 0))
+
+        for edge in self._dynamic_edges:
+            self.draw_edge(self.display, edge, positions, edge.color or self.theme.EDGE_COLOR)
+
         weights = []
-        # ## Draw the shortest path last so parallel edges cannot hide it.
-        edges = self.graph.edges
-        if self.route_edges:
-            edges = sorted(edges, key=lambda edge: edge.identifier in self.route_edges)
-        for edge in edges:
+        for edge in self.graph.edges:
             if edge.show_info:
                 self.edge_show_info = edge
             selected = edge.identifier in self.route_edges
-            color = edge.color or self.theme.EDGE_COLOR
-            if edge.active:
-                color = self.theme.EDGE_COLOR_ACTIVE
-            if selected:
-                color = self.theme.ROUTE_COLOR
-            first = positions[edge.vertex_identifier_first]
-            second = positions[edge.vertex_identifier_second]
-            line = second - first
-            if edge.vertex_identifier_first == edge.vertex_identifier_second:
-                radius = self.setting.loop_edge_radius * self.camera.scale
-                pygame.draw.circle(self.display, color, first - (0, radius), radius, 2)
-                middle = first - (0, radius * 2)
-            elif line.length_squared():
-                middle = first + line / 2
-                if selected or edge.active:
-                    pygame.draw.line(self.display, color, first, second, 4 if selected else 3)
-                else:
-                    pygame.draw.aaline(self.display, color, first, second)
-                if edge.oriented:
-                    direction = line.normalize()
-                    tip = second - direction * self.setting.vertexes_radius
-                    base = tip - direction * self.setting.arrow_size
-                    side = direction.rotate(90) * self.setting.arrow_size / 2
-                    pygame.draw.polygon(self.display, color, (tip, base + side, base - side))
-            else:
-                continue
+            if selected or edge.active:
+                color = self.theme.ROUTE_COLOR if selected else self.theme.EDGE_COLOR_ACTIVE
+                self.draw_edge(self.display, edge, positions, color, True)
             if self.show_weights or selected:
-                weights.append((middle, edge.weight, selected))
+                a = positions[edge.vertex_identifier_first]
+                b = positions[edge.vertex_identifier_second]
+                middle = (a + b) / 2
+                if edge.vertex_identifier_first == edge.vertex_identifier_second:
+                    middle.y -= self.setting.loop_edge_radius * self.camera.scale * 2
+                weights.append((middle, edge.weight, selected, edge.active))
 
-        font = get_font(self.theme.FONT, 16)
-        for center, weight, selected in weights:
+        for center, weight, selected, active in sorted(weights, key=lambda item: item[2]):
             color = self.theme.ROUTE_COLOR if selected else self.theme.BUTTON_COLOR_TEXT
-            label = font.render(str(weight), True, color)
+            label = caption(self.theme.FONT, 15, str(weight), color)
             rect = label.get_rect(center=center)
-            pygame.draw.rect(self.display, self.theme.BG_COLOR, rect.inflate(12, 6), border_radius=4)
-            pygame.draw.rect(self.display, color, rect.inflate(12, 6), 1, border_radius=4)
+            box = rect.inflate(16, 8)
+            pygame.draw.rect(self.display, self.theme.PANEL, box, border_radius=7)
+            border = color if selected else self.theme.EDGE_COLOR
+            if active:
+                border = self.theme.EDGE_COLOR_ACTIVE
+            pygame.draw.rect(self.display, border, box, 2 if active else 1, border_radius=7)
             self.display.blit(label, rect)
 
-    def render_vertexes(self):
-        if self.graph is None:
-            return
-
+    def render_vertexes(self, positions):
         self.vertex_show_info = None
-        center_y = (self.display.get_height() - 48) / 2
-        for vertex in self.graph.vertexes:
-            # ## color
-            if vertex.show_info:
-                self.vertex_show_info = vertex
-            AREA_COLOR_LOCAL = self.theme.AREA_COLOR_ACTIVE if vertex.active else self.theme.AREA_COLOR
-            CIRCLE_COLOR_LOCAL = self.theme.CIRCLE_COLOR_ACTIVE if vertex.active else self.theme.CIRCLE_COLOR
-            if vertex.color is not None:
-                CIRCLE_COLOR_LOCAL = vertex.color
-
-            if vertex.identifier in self.route_vertexes:
-                CIRCLE_COLOR_LOCAL = self.theme.ROUTE_COLOR
-            # ## circle
-            vertex_position_to_draw = [0, 0]
-            vertex_position_to_draw[0] = (vertex.position[0] + self.camera.position[0]) * self.camera.scale
-            vertex_position_to_draw[1] = (vertex.position[1] + self.camera.position[1]) * self.camera.scale
-
-            pygame.draw.circle(self.display, AREA_COLOR_LOCAL,
-                               (vertex_position_to_draw[0], vertex_position_to_draw[1]),
-                               self.setting.vertexes_radius)
-            pygame.draw.circle(self.display, CIRCLE_COLOR_LOCAL,
-                               (vertex_position_to_draw[0], vertex_position_to_draw[1]),
-                               self.setting.vertexes_radius, 3 if vertex.identifier in self.route_vertexes or vertex.active else 1)
-            # ## identifier
-            font = get_font(self.theme.FONT, self.setting.vertexes_radius * 2)
-            vertex_identifier = font.render(vertex.identifier, True, CIRCLE_COLOR_LOCAL, self.theme.BG_COLOR)
-
-            x, y = vertex_position_to_draw
-            gap = self.setting.vertexes_radius + 5
-            vertex_identifier_x = x - vertex_identifier.get_width() / 2
-            vertex_identifier_y = y + gap if y >= center_y else y - gap - vertex_identifier.get_height()
+        if not self.graph:
+            return
+        width, height = self.display.get_size()
+        center_y = (height - 57) / 2
+        theme = self.theme
+        blits = []
+        radius = self.setting.vertexes_radius
+        for v in self.graph.vertexes:
+            if v.show_info:
+                self.vertex_show_info = v
+            x, y = positions[v.identifier]
+            if x < -24 or x > width + 24 or y < -24 or y > height + 24:
+                continue
+            selected = v.identifier in self.route_vertexes
+            stroke = v.color or theme.CIRCLE_COLOR
+            if selected:
+                stroke = theme.ROUTE_COLOR
+            elif v.active:
+                stroke = theme.CIRCLE_COLOR_ACTIVE
+            icon = node_icon(radius, theme.AREA_COLOR, stroke, selected,
+                             theme.CIRCLE_COLOR_ACTIVE if v.active else None)
+            blits.append((icon, (x - radius - 7, y - radius - 7)))
+            if not self.show_labels and not selected and not v.active:
+                continue
+            label = caption(theme.STRONG, 16, v.identifier, stroke)
+            label_x = x - label.get_width() / 2
+            label_y = y + 15 if y >= center_y else y - 15 - label.get_height()
             if abs(y - center_y) < 12:
-                vertex_identifier_x = x + gap
-                vertex_identifier_y = y + gap
-            if vertex_identifier_x + vertex_identifier.get_width() > self.display.get_width():
-                vertex_identifier_x = x - gap - vertex_identifier.get_width()
-            if vertex_identifier_y < 0 or vertex_identifier_y + vertex_identifier.get_height() > self.display.get_height():
-                vertex_identifier_y = y - gap - vertex_identifier.get_height() if y > center_y else y + gap
-            self.display.blit(vertex_identifier, (vertex_identifier_x, vertex_identifier_y))
+                label_x = x + 19 if x > (width + 248) / 2 else x - label.get_width() - 19
+                label_y = y - label.get_height() / 2
+            if label_x + label.get_width() > width - 6 or label_x < 254:
+                label_x = x - label.get_width() / 2
+                label_y = y + 15
+            if label_y < 58 or label_y + label.get_height() > height - 104:
+                label_y = y - 15 - label.get_height() if y > center_y else y + 15
+            blits.append((label, (label_x, label_y)))
+        self.display.blits(blits, doreturn=False)
 
     def render_selected_area(self):
         if self.selected_area.get("started"):
@@ -588,38 +615,108 @@ class GraphRenderer:
                         break
                 self.display.blit(text, (text_x, text_y))
 
+    def render_workspace(self):
+        width, height = self.display.get_size()
+        theme = self.theme
+        display = self.display
+        pygame.draw.rect(display, theme.PANEL, (0, 0, 248, height))
+        pygame.draw.line(display, theme.LINE, (247, 0), (247, height))
+        pygame.draw.line(display, theme.LINE, (14, 68), (233, 68))
+        pygame.draw.line(display, theme.LINE, (14, height - 60), (233, height - 60))
+        pygame.draw.rect(display, theme.BG_COLOR, (13, 81, 222, 34), border_radius=8)
+        pygame.draw.rect(display, theme.BG_COLOR, (248, 0, width - 248, 58))
+        pygame.draw.line(display, theme.LINE, (248, 57), (width, 57))
+        vertices = len(self.graph.vertexes) if self.graph else 0
+        edges = len(self.graph.edges) if self.graph else 0
+        x = 273
+        for value, title in ((vertices, "vertices"), (edges, "edges"), (f"{self.camera.scale:.0%}", "zoom")):
+            number = caption(theme.STRONG, 16, str(value), theme.BUTTON_COLOR_TEXT)
+            label = caption(theme.UI, 15, title, theme.MUTED)
+            if x + number.get_width() + label.get_width() > width - 170:
+                break
+            display.blit(number, number.get_rect(midleft=(x, 29)))
+            x += number.get_width() + 6
+            display.blit(label, label.get_rect(midleft=(x, 29)))
+            x += label.get_width() + 26
+
     def render_result(self):
         width, height = self.display.get_size()
-        if width < 450:
-            return
-        area = pygame.Rect(274, height - 82, width - 292, 66)
-        pygame.draw.rect(self.display, self.theme.BUTTON_COLOR_AREA, area, border_radius=6)
-        color = self.theme.BUTTON_COLOR_TEXT
+        theme = self.theme
+        display = self.display
+        area = pygame.Rect(266, height - 111, width - 284, 94)
+        pygame.draw.rect(display, theme.SHADOW, area.move(0, 3), border_radius=15)
+        pygame.draw.rect(display, theme.PANEL, area, border_radius=15)
+        pygame.draw.rect(display, theme.LINE, area, 1, border_radius=15)
+        left = area.x + 18
+        center = area.y + 25
+        color = theme.BUTTON_COLOR_TEXT
         if self.message and pygame.time.get_ticks() < self.message_until:
             title = self.message
+        elif self.route:
+            cost = caption(theme.STRONG, 18, f"Cost  {self.route.weight}", theme.ROUTE_COLOR)
+            display.blit(cost, cost.get_rect(midleft=(left, center)))
+            left += cost.get_width() + 19
+            pygame.draw.line(display, theme.LINE, (left, center - 9), (left, center + 9))
+            left += 19
+            title = "  →  ".join(self.route.vertexes)
         elif self.route_text:
             title = self.route_text
-            color = self.theme.ROUTE_COLOR
         else:
-            title = "Ctrl + click two vertices, then press P"
-        hint = "P  path    F  fit    W  weights    Esc  clear"
-        for text, size, top, ink in ((title, 18, 10, color), (hint, 15, 39, self.theme.BUTTON_COLOR_TEXT)):
-            font = get_font(self.theme.FONT, size)
-            limit = max(1, (area.width - 24) // font.size("M")[0])
-            if len(text) > limit:
-                text = text[:limit - 3] + "..."
-            self.display.blit(font.render(text, True, ink), (area.x + 12, area.y + top))
+            title = "Ctrl + click two vertices to compare a route"
+        title = fitted_text(theme.STRONG, 17, title, area.right - 16 - left)
+        label = caption(theme.STRONG, 17, title, color)
+        display.blit(label, label.get_rect(midleft=(left, center)))
+        self.shortcuts.clear()
+        x = area.x + 13
+        compact = width < 920
+        for key, name, action, on in ((pygame.K_p, "P", "Path", bool(self.route)),
+                                      (pygame.K_f, "F", "Fit", False),
+                                      (pygame.K_w, "W", "Weights", self.show_weights),
+                                      (pygame.K_l, "L", "Labels", self.show_labels),
+                                      (pygame.K_ESCAPE, "Esc", "Clear", False)):
+            name_image = caption(theme.FONT, 14, name, theme.ACCENT if on else theme.MUTED)
+            action_image = caption(theme.UI, 14, action, theme.BUTTON_COLOR_TEXT)
+            key_width = max(20, name_image.get_width() + 8)
+            rect = pygame.Rect(x, area.y + 49, key_width + action_image.get_width() + 14, 32)
+            self.shortcuts.append((rect, key))
+            if rect.collidepoint(pygame.mouse.get_pos()):
+                pygame.draw.rect(display, theme.BUTTON_COLOR_AREA, rect, border_radius=6)
+            key_area = pygame.Rect(x + 4, rect.y + 6, key_width, 20)
+            pygame.draw.rect(display, theme.TINT if on else theme.BUTTON_COLOR_AREA, key_area, border_radius=5)
+            display.blit(name_image, name_image.get_rect(center=key_area.center))
+            display.blit(action_image, action_image.get_rect(midleft=(key_area.right + 6, rect.centery)))
+            x = rect.right + (3 if compact else 16)
 
     def render(self):
         if self.display is None:
-            raise Exception("No display in graph renderer")
-
-        self.render_background()
-        self.render_edges()
-        self.render_vertexes()
+            raise ValueError("No display in graph renderer")
+        graph = self.graph
+        vertices = graph.vertexes if graph else ()
+        edges = graph.edges if graph else ()
+        # ## Values rather than object ids: edits, theme changes, hover and
+        # transient prompts must invalidate a frame, even without a resize.
+        geometry = [(e, e.vertex_identifier_first, e.vertex_identifier_second, e.oriented, e.color)
+                    for e in edges]
+        pointer = pygame.mouse.get_pos()
+        button = self.check_buttons_intersection(pointer)
+        hover = button["button"] if button else next((key for rect, key in self.shortcuts
+                                                      if rect.collidepoint(pointer)), None)
+        frame = (graph, self.theme, self.display.get_size(), self.camera.scale, tuple(self.camera.position),
+                 [(v.identifier, *v.position, v.color, v.active, v.show_info, v.content) for v in vertices],
+                 geometry, [(e.identifier, e.weight, e.active, e.show_info, *e.show_info_position) for e in edges],
+                 self.route_text, self.route, self.show_weights, self.show_labels, self.selected_area.copy(),
+                 self.message if pygame.time.get_ticks() < self.message_until else "", hover,
+                 [(b.kind, b.current, b.active, b.show_info, tuple(b.position), [c["string"] for c in b.content])
+                  for b in (item["button"] for item in self.buttons) if b.visible])
+        if self._frame == frame:
+            return
+        positions = {v.identifier: self.screen_position(v) for v in vertices}
+        self.render_edges(positions, geometry)
+        self.render_vertexes(positions)
         self.render_selected_area()
+        self.render_workspace()
         self.render_result()
         self.render_info()
         self.render_buttons()
-
+        self._frame = frame
         pygame.display.flip()

@@ -1,7 +1,95 @@
 from copy import copy
 
 import pygame
-from Renderer.GraphRendererClass import get_font
+from Renderer.ThemeClass import caption, fitted_text, get_font
+
+
+# ## Label, icon and shortcut shown in the side panel.
+ACTIONS = {
+    "graph create": ("New graph", "plus", ""),
+    "graph import": ("Open graph", "folder", ""),
+    "graph export json": ("Save as JSON", "save", ""),
+    "graph export gepp": ("Save as GEPP", "save", ""),
+    "graph find min path": ("Shortest path", "route", "P"),
+    "graph colorize subgraphs": ("Color components", "colors", ""),
+    "graph create erdos-renyi": ("Random graph", "random", ""),
+    "graph make circle": ("Circular layout", "circle", ""),
+    "graph make complete": ("Connect all", "network", ""),
+    "graph rename": ("Rename graph", "edit", ""),
+    "graph rename all edges": ("Number edges", "order", ""),
+    "graph rename all vertexes": ("Number vertices", "order", ""),
+    "graph reset color": ("Reset colors", "reset", ""),
+    "edge create": ("Connect selection", "plus", "E"),
+    "edge change orientation side": ("Reverse direction", "reverse", "O"),
+    "edge change status oriented": ("Toggle direction", "route", "N"),
+    "edge delete": ("Delete edges", "delete", "Del"),
+    "edge rename": ("Rename edge", "edit", ""),
+    "edge reset color": ("Reset colors", "reset", ""),
+    "edge set weight": ("Set weight", "weight", ""),
+    "vertex create": ("New vertex", "plus", ""),
+    "vertex delete": ("Delete vertices", "delete", "Del"),
+    "vertex content": ("Edit content", "edit", ""),
+    "vertex find by content": ("Find by content", "find", ""),
+    "vertex rename": ("Rename vertex", "edit", "I"),
+    "vertex reset color": ("Reset colors", "reset", ""),
+    "graph delete": ("Close graph", "delete", ""),
+}
+
+
+def draw_icon(surface, name, x, y, color):
+    def line(*points):
+        pygame.draw.lines(surface, color, False, [(x + a, y + b) for a, b in points], 2)
+
+    def dot(a, b, radius=2):
+        pygame.draw.circle(surface, color, (x + a, y + b), radius)
+
+    if name == "plus":
+        line((0, 7), (14, 7))
+        line((7, 0), (7, 14))
+    elif name == "folder":
+        line((0, 13), (0, 1), (5, 1), (7, 4), (14, 4), (14, 13), (0, 13))
+        line((0, 7), (14, 7))
+    elif name == "save":
+        line((7, 0), (7, 9))
+        line((3, 5), (7, 9), (11, 5))
+        line((0, 10), (0, 14), (14, 14), (14, 10))
+    elif name in ("route", "network"):
+        line((1, 12), (6, 2), (14, 9))
+        if name == "network":
+            line((1, 12), (14, 9))
+        for a, b in ((1, 12), (6, 2), (14, 9)):
+            dot(a, b, 3)
+    elif name == "colors":
+        for a, b in ((3, 10), (7, 3), (12, 10)):
+            pygame.draw.circle(surface, color, (x + a, y + b), 4, 2)
+    elif name == "random":
+        for a, b in ((1, 1), (13, 1), (7, 7), (1, 13), (13, 13)):
+            dot(a, b)
+    elif name == "circle":
+        pygame.draw.circle(surface, color, (x + 7, y + 7), 7, 1)
+        for a, b in ((7, 0), (0, 7), (7, 14), (14, 7)):
+            dot(a, b)
+    elif name == "edit":
+        line((0, 14), (1, 10), (11, 0), (14, 3), (4, 13), (0, 14))
+    elif name == "order":
+        for a in (2, 7, 12):
+            line((5, a), (14, a))
+            dot(0, a, 1)
+    elif name == "reset":
+        pygame.draw.arc(surface, color, (x, y, 15, 15), -2.6, 2.7, 2)
+        line((0, 0), (0, 5), (5, 5))
+    elif name == "delete":
+        line((2, 2), (12, 12))
+        line((2, 12), (12, 2))
+    elif name == "find":
+        pygame.draw.circle(surface, color, (x + 6, y + 6), 6, 2)
+        line((10, 10), (14, 14))
+    elif name == "reverse":
+        line((0, 4), (14, 4), (10, 0))
+        line((14, 10), (0, 10), (4, 14))
+    elif name == "weight":
+        line((3, 5), (11, 5), (14, 14), (0, 14), (3, 5))
+        pygame.draw.circle(surface, color, (x + 7, y + 3), 3, 2)
 
 
 class CustomButton:
@@ -14,29 +102,15 @@ class CustomButton:
         self.position = [5, 5]
         self.width = 0
         self.height = 0
-        # additional
-        self.font = None
-        self.theme = None  # self.event_handler.app.renderer.theme
-        self.background_color = (255, 255, 255)
-        self.border_color = (0, 0, 0)
-        self.text_color = (0, 0, 0)
-        self.text_margin_horizontal = 6
-        self.text_margin_vertical = 3
-        self.padding = 5
-        self.text_size = 16
-        #
+        self.kind = ""
         self.visible = True
         self.active = False
         self.current = False
-        self.panel_width = 0
         self.show_info = False
         self.info = []
 
     def check_intersection(self, position):
-        if self.position[0] < position[0] < self.position[0] + self.width and \
-                self.position[1] < position[1] < self.position[1] + self.height:
-            return True
-        return False
+        return pygame.Rect(self.position, (self.width, self.height)).collidepoint(position)
 
     def click(self, ):
         if self.on_click is not None:
@@ -49,8 +123,6 @@ class CustomButton:
             self.on_press()
 
     def update(self):
-        if self.theme is not None:
-            self.set_theme(self.theme)
         self.update_self()
 
     def set_position(self, position):
@@ -62,58 +134,63 @@ class CustomButton:
     def set_content(self, content):
         self.content = content
 
-    def set_theme(self, theme):
-        self.theme = theme
-        self.background_color = theme.BUTTON_COLOR_AREA
-        self.border_color = theme.BUTTON_COLOR_TEXT
-        self.text_color = theme.BUTTON_COLOR_TEXT
-        self.font = theme.FONT
-
-        if self.active or self.current:
-            self.background_color = theme.AREA_COLOR_ACTIVE
-            self.border_color = theme.CIRCLE_COLOR_ACTIVE
-            self.text_color = theme.CIRCLE_COLOR_ACTIVE
-
     def render(self):
-        self.set_theme(self.event_handler.app.renderer.theme)
-        texts_to_draw = list()
-        font = get_font(self.font, self.text_size)
-        limit = (self.panel_width or 248) // font.size("M")[0] - 2
-        for text in self.content:
-            label = text["string"]
-            if len(label) > limit:
-                label = label[:9] + "..." + label[-(limit - 12):]
-            texts_to_draw.append(font.render(label, True, self.text_color))
-        # ## draw bg
-        max_width_of_text = 0
-        for text in texts_to_draw:
-            if text.get_width() >= max_width_of_text:
-                max_width_of_text = text.get_width()
-        sum_height_of_text = 0
-        for text in texts_to_draw:
-            sum_height_of_text += text.get_height()
-
-        bg_width = max(self.panel_width, max_width_of_text + self.text_margin_horizontal * 2)
-        bg_height = sum_height_of_text + self.text_margin_vertical * 2 * (len(texts_to_draw) + 1)
-        self.width = bg_width
-        if not self.panel_width and isinstance(self, ButtonGraphChoose):
-            self.position[0] = self.event_handler.app.display.get_width() - self.width - 8
-        self.height = bg_height
-        bg_rectangle = (self.position[0], self.position[1], bg_width, bg_height)
-        pygame.draw.rect(self.event_handler.app.display, self.background_color, bg_rectangle, border_radius=4)
-        if self.active or self.current:
-            pygame.draw.rect(self.event_handler.app.display, self.border_color, bg_rectangle, 1, border_radius=4)
-        # ## find location of texts
-        for text in texts_to_draw:
-            text_x = self.position[0] + self.text_margin_horizontal
-            text_y = self.position[1] + self.text_margin_vertical
-            for text_ in texts_to_draw:
-                text_y += self.text_margin_vertical
-                if text_ != text:
-                    text_y += text_.get_height() + self.text_margin_vertical
-                else:
-                    break
-            self.event_handler.app.display.blit(text, (text_x, text_y))
+        app = self.event_handler.app
+        display = app.display
+        theme = app.renderer.theme
+        ink = theme.BUTTON_COLOR_TEXT
+        muted = theme.MUTED
+        x, y = self.position
+        rect = pygame.Rect(self.position, (self.width, self.height))
+        hover = self.active or rect.collidepoint(pygame.mouse.get_pos())
+        if self.kind == "main info":
+            display.blit(caption(theme.STRONG, 21, "GraphEditor", ink), (x + 40, y + 6))
+            # ## Orange three-node signature. The half disk switches theme.
+            pygame.draw.rect(display, theme.ACCENT, (x, y + 6, 30, 30), border_radius=9)
+            draw_icon(display, "route", x + 8, y + 14, theme.PANEL)
+            center = (x + 201, y + 21)
+            if hover:
+                pygame.draw.circle(display, theme.BUTTON_COLOR_AREA, center, 16)
+            pygame.draw.circle(display, muted, center, 8, 2)
+            pygame.draw.circle(display, muted, center, 8, draw_top_left=True, draw_bottom_left=True)
+            return
+        if self.kind.endswith("COMMANDS"):
+            if self.current or hover:
+                pygame.draw.rect(display, theme.BUTTON_COLOR_AREA, rect, border_radius=7)
+            title = {"GRAPH COMMANDS": "Graph", "VERTEX COMMANDS": "Vertex", "EDGE COMMANDS": "Edge"}
+            label = caption(theme.STRONG, 15, title[self.kind], theme.ACCENT if self.current else ink)
+            display.blit(label, label.get_rect(center=rect.center))
+            return
+        if self.kind == "graph choose":
+            text = caption(theme.STRONG, 15, self.content[0]["string"], ink)
+            pygame.draw.rect(display, theme.BUTTON_COLOR_AREA if hover else theme.PANEL, rect, border_radius=8)
+            pygame.draw.rect(display, theme.LINE, rect, 1, border_radius=8)
+            pygame.draw.circle(display, theme.ACCENT if self.current else muted, (rect.x + 15, rect.centery), 4)
+            display.blit(text, text.get_rect(midleft=(rect.x + 28, rect.centery)))
+            return
+        title, icon, key = ACTIONS[self.kind]
+        handler = self.event_handler.display_handler
+        editing = handler.inputs.get(handler.active_input()) == self.kind
+        selected = self.kind == "graph find min path" and app.renderer.route_text
+        if self.kind == "graph delete" and self.pending:
+            title, selected = "Confirm close", True
+        if icon == "delete":
+            ink = muted = theme.DANGER
+        if selected:
+            ink = muted = theme.ACCENT
+        if hover or editing or selected:
+            pygame.draw.rect(display, theme.TINT if selected else theme.BUTTON_COLOR_AREA, rect, border_radius=7)
+        if editing:
+            title = self.content[0]["string"] + "|"
+            key = ""
+            if get_font(theme.UI, 16).size(title)[0] > self.width - 46:
+                title = fitted_text(theme.UI, 16, title[::-1], self.width - 46)[::-1]
+        draw_icon(display, icon, x + 10, rect.centery - 7, muted)
+        text = caption(theme.STRONG if selected else theme.UI, 16, title, ink)
+        display.blit(text, text.get_rect(midleft=(x + 36, rect.centery)))
+        if key:
+            text = caption(theme.FONT, 14, key, muted)
+            display.blit(text, text.get_rect(midright=(rect.right - 11, rect.centery)))
 
     def update_self(self):
         pass
@@ -126,19 +203,10 @@ class ButtonGraphInfo(CustomButton):
     def __init__(self, event_handler):
         super().__init__(event_handler)
         self.on_click = self.event_handler.app.renderer.change_theme
-        self.text_size = 18
         self.info = ["> Main info about current graph", "> Also it can change program color theme"]
 
     def update_self(self):
-        if self.event_handler.app.store.current_graph is None:
-            self.set_content([{"string": "No graph selected"}])
-            return
-        content = list()
-        content.append({'string': f"Graph: {self.event_handler.app.store.current_graph.identifier}"})
-        content.append({'string': f"Vertices: {len(self.event_handler.app.store.current_graph.vertexes)}"})
-        content.append({'string': f"Edges: {len(self.event_handler.app.store.current_graph.edges)}"})
-        content.append({'string': f"Scale: {int(self.event_handler.app.renderer.camera.scale * 100)}%"})
-        self.set_content(content)
+        pass
 
 
 #####################
@@ -377,16 +445,14 @@ class ButtonGraphChoose(CustomButton):
         self.info = ["> U can choose this graph"]
 
     def update_self(self):
-        self.position[0] = self.event_handler.app.display.get_width() - self.width - 5
-        height = 5
-        for button in self.event_handler.buttons:
-            if button["button"] is self:
-                break
-            if button["type"] == "graph choose":
-                height += 33
-        self.position[1] = height + self.height_shift
-        self.current = self.graph is self.event_handler.app.store.current_graph
-        self.content = [{"string": self.graph.identifier}]
+        app = self.event_handler.app
+        theme = app.renderer.theme
+        self.current = self.graph is app.store.current_graph
+        name = fitted_text(theme.STRONG, 15, self.graph.identifier, 156)
+        self.content = [{"string": name}]
+        self.width = get_font(theme.STRONG, 15).size(name)[0] + 41
+        self.position[0] = app.display.get_width() - self.width - 19
+        self.height = 29
 
     def on_click_self(self):
         self.event_handler.app.store.set_current_graph(self.graph.identifier)
@@ -401,7 +467,6 @@ class ButtonGraphDelete(CustomButton):
         self.deadline = 0
 
     def update_self(self):
-        self.position[1] = self.event_handler.app.display.get_height() - 36
         if self.pending is not self.event_handler.app.store.current_graph or pygame.time.get_ticks() >= self.deadline:
             self.pending = None
         self.content = [{"string": "confirm delete" if self.pending else "graph delete"}]

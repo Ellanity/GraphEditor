@@ -166,16 +166,16 @@ class Store:
 
     def import_graph(self, identifier):
         # ## Load exactly one format and validate it before changing the store.
-        if identifier.endswith((".json", ".gepp")):
-            name, extension = identifier.rsplit(".", 1)
-        else:
-            name = identifier
-            extension = "json" if graph_file(name, "json").exists() else "gepp"
-        # ## The two old example_.json and MyGraph_.json files were identical.
-        if identifier in ("MyGraph_", "MyGraph_.json") and not graph_file("MyGraph_", "json").exists():
-            name, extension = "example_", "json"
+        explicit = identifier.endswith((".json", ".gepp"))
+        name, extension = identifier.rsplit(".", 1) if explicit else (identifier, "json")
         path = graph_file(name, extension)
-        if extension == "json":
+        if extension == "json" and not path.exists():
+            # ## The two old example_.json and MyGraph_.json files were identical.
+            if name == "MyGraph_":
+                path = graph_file("example_", "json")
+            elif not explicit:
+                path = graph_file(name, "gepp")
+        if path.suffix == ".json":
             data = json.loads(path.read_text(encoding="utf-8-sig"))
         else:
             with path.open("rb") as file:
@@ -192,7 +192,9 @@ class Store:
                 raise ValueError("Invalid GEPP data") from ex
 
         graph = Graph()
-        graph_file(data["identifier"], "json")
+        # ## Reuse the validated path only if the stored id matches it exactly.
+        if path.suffix != ".json" or path.stem != data["identifier"]:
+            graph_file(data["identifier"], "json")
         graph.set_identifier(data["identifier"])
         if self.get_graph_with_id(graph.identifier):
             raise ValueError(f"Graph {graph.identifier} already exists")
@@ -200,12 +202,18 @@ class Store:
             raise ValueError("Invalid graph lists")
         if not all(isinstance(item, dict) for item in data["vertexes"] + data["edges"]):
             raise ValueError("Invalid vertex or edge")
+        # ## Build temporary indexes once, not once per vertex and edge.
+        vertex_names = set()
+        edge_names = set()
         for vertex in data["vertexes"]:
-            graph.add_vertex(vertex["identifier"], vertex.get("content", ""), vertex["position"])
+            graph._append_vertex(vertex["identifier"], vertex.get("content", ""), vertex["position"], vertex_names)
+            vertex_names.add(vertex["identifier"])
             graph.vertexes[-1].color = self.read_color(vertex.get("color"))
         for edge in data["edges"]:
-            graph.add_edge(edge["identifier"], edge["vertex_identifier_first"],
-                           edge["vertex_identifier_second"], edge.get("oriented", False))
+            graph._append_edge(edge["identifier"], edge["vertex_identifier_first"],
+                               edge["vertex_identifier_second"], edge.get("oriented", False),
+                               vertex_names, edge_names)
+            edge_names.add(edge["identifier"])
             graph.edges[-1].weight = Graph.read_weight(edge.get("weight", 1))
             graph.edges[-1].color = self.read_color(edge.get("color"))
         self.graphs.append(graph)
@@ -327,6 +335,10 @@ class Graph:
 
     # STANDARD
     def add_vertex(self, identifier, content, position):
+        self._append_vertex(identifier, content, position, (v.identifier for v in self.vertexes))
+        self.calculate_graph_borders()
+
+    def _append_vertex(self, identifier, content, position, vertex_names):
         # not empty vertex
         if not isinstance(identifier, str) or not identifier.strip():
             raise ValueError("New vertex identifier is empty")
@@ -337,7 +349,7 @@ class Graph:
             raise ValueError("Expected x and y coordinates within +/- 1000000000")
 
         # no vertexes with same identifier already in graph
-        if len([vertex for vertex in self.vertexes if vertex.identifier == identifier]) != 0:
+        if identifier in vertex_names:
             raise ValueError("Vertex with same identifier already in graph")
 
         vertex = self.Vertex()
@@ -345,20 +357,13 @@ class Graph:
         vertex.set_content(content=content)
         vertex.set_position(position=list(position))
         self.vertexes.append(vertex)
-        self.calculate_graph_borders()
 
     def delete_vertex(self, identifier):
         if identifier is None:
             raise ValueError("The identifier of the vertex being deleted is empty")
 
-        edges_to_delete = list()
-        for edge in self.edges:
-            if edge.vertex_identifier_first == identifier or \
-                    edge.vertex_identifier_second == identifier:
-                edges_to_delete.append(edge)
-
-        for edge in edges_to_delete:
-            self.delete_edge(edge.identifier)
+        self.edges[:] = [edge for edge in self.edges if identifier not in
+                         (edge.vertex_identifier_first, edge.vertex_identifier_second)]
 
         for vertex in self.vertexes:
             if vertex.identifier == identifier:
@@ -457,6 +462,11 @@ class Graph:
 
     # STANDARD
     def add_edge(self, identifier, vertex_identifier_first, vertex_identifier_second, oriented=False):
+        self._append_edge(identifier, vertex_identifier_first, vertex_identifier_second, oriented,
+                          {v.identifier for v in self.vertexes}, (e.identifier for e in self.edges))
+
+    def _append_edge(self, identifier, vertex_identifier_first, vertex_identifier_second,
+                     oriented, vertex_names, edge_names):
         # not empty edge
         if not isinstance(identifier, str) or not identifier.strip():
             raise ValueError("New edge identifier is empty")
@@ -467,12 +477,10 @@ class Graph:
         if vertex_identifier_second is None:
             raise ValueError("New edge vertex_identifier_second is empty")
         # no edges with same identifier already in graph
-        if len([edge for edge in self.edges if edge.identifier == identifier]) != 0:
+        if identifier in edge_names:
             raise ValueError("Edge with same identifier already in graph")
 
-        vertex_first = self.get_vertex_by_identifier(vertex_identifier_first)
-        vertex_second = self.get_vertex_by_identifier(vertex_identifier_second)
-        if vertex_first is None or vertex_second is None:
+        if vertex_identifier_first not in vertex_names or vertex_identifier_second not in vertex_names:
             raise ValueError("Both end points must exist")
 
         edge = self.Edge()

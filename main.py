@@ -18,7 +18,7 @@ class App:
         pygame.display.init()
         pygame.font.init()
         self.display = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.RESIZABLE)
-        pygame.display.set_caption("GraphEditor :D")
+        pygame.display.set_caption("GraphEditor")
         pygame.display.set_icon(pygame.image.load("img/icon.png"))
         self.clock = pygame.time.Clock()
         self.store = Store()
@@ -40,27 +40,27 @@ class App:
         self.clear_path()
         self.renderer.message = ""
         self.route_request = (self.store.current_graph, first, second)
-        self.update_path()
+        self.update_path(initial=True)
 
-    def update_path(self):
+    def update_path(self, initial=False):
         if not self.route_request:
             return
         graph, first, second = self.route_request
         if graph is None or self.store.current_graph is not graph:
             self.clear_path()
             return
-        # ## Recalculate only after a change to the network, not while dragging.
-        state = ([v.identifier for v in graph.vertexes],
-                 [(e.identifier, e.vertex_identifier_first, e.vertex_identifier_second,
-                   e.weight, e.oriented) for e in graph.edges])
-        if state == self.route_state:
-            return
         try:
             route = self.graph_calculator.find_min_path(graph, first, second)
-        except ValueError:
+        except ValueError as ex:
+            # ## Renaming or deleting an endpoint cancels the overlay.
             self.clear_path()
-            raise
-        self.route_state = state
+            if initial:
+                raise
+            self.renderer.notify(str(ex))
+            return
+        if self.route_state == route and self.renderer.route_text:
+            return
+        self.route_state = route
         text = f"No path: {first} -> {second}"
         if route:
             text = f"Cost {route.weight}  |  " + " -> ".join(route.vertexes)
@@ -70,7 +70,7 @@ class App:
     def draw(self):
         self.renderer.set_graph(self.store.current_graph)
         self.events_handler.update_buttons()
-        self.events_handler.command("render")
+        self.events_handler.render_command([])
 
     def run(self, graph="routes", path=None, snapshot=None):
         self.store.import_graph(graph)

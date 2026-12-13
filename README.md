@@ -21,8 +21,11 @@ Enter the following in the terminal of the running editor:
 edge set weight access 14
 ```
 The route changes to Depot -> West -> Park -> Site, cost 12. You can also left-click the
-edge between Hub and Gate, expand EDGE COMMANDS, click edge set weight, type 14 and press Enter.
+edge between Hub and Gate, open Edge, click Set weight, type 14 and press Enter.
 The highlighted path is an overlay: it does not replace your own graph colors.
+Click the GraphEditor logo to change theme. The bottom keys also work as buttons.
+For dense graphs, press L to leave only selected and route vertex labels, W to toggle
+non-route weights and F to fit the graph again.
 
 Save the changed graph under a new name and load it again:
 ```
@@ -48,6 +51,14 @@ python3 -m unittest -v test_graph
 The snapshot command saves a new PNG and exits. The tests use an off-screen display.
 Edge weights are non-negative integers. For route finding the arrow points from v1 to v2.
 Connectivity and completeness ignore direction. The incidence matrix is unsigned.
+
+## Local benchmark
+
+Run `python3 -B benchmark.py` (Python 3.11) from the project folder. This compares the
+delivery example with a temporary, deterministic 20 x 20 grid, without changing saved files.
+Each value is the median time per operation in milliseconds after warm-up: JSON import,
+an unchanged view, moving a vertex with redraw, repeating the same route query and
+changing a weight with route update and redraw. These off-screen timings are not monitor FPS.
 
 Interaction via the command line
 ```
@@ -101,8 +112,8 @@ Interaction via the command line
 |________________________________________________________________________________|
 ```
 Interaction via window
-Left-click a command header to expand or collapse the group. Right-click and hold
-for details. Click a blank area to clear the selection. The graph delete button
+Click Graph, Vertex or Edge to expand or collapse the group. Right-click and hold
+for details. Click a blank area to clear the selection. The Close graph button
 requires two clicks and only removes the graph from memory.
 ```
 ,________________________________________________________________________________,
@@ -129,6 +140,8 @@ requires two clicks and only removes the graph from memory.
 | P            | - shortest path from the first selected vertex to the second    |
 |______________|_________________________________________________________________|
 | F / W        | - fit graph in the window / toggle edge weights                 |
+|______________|_________________________________________________________________|
+| L            | - toggle labels, keeping the route and selected vertices named  |
 |______________|_________________________________________________________________|
 | Esc          | - clear selection and path, or cancel input                     |
 |______________|_________________________________________________________________|
